@@ -1,0 +1,79 @@
+import json
+
+import pytest
+from conftest import load_script
+
+check = load_script("check-reported-numbers", "check_numbers")
+
+
+def test_reads_numbers_but_not_versions_links_or_code():
+    text = """Accuracy is 91.0% and F1 0.8889, up from 0.85.
+Needs Python 3.12 and numpy>=2.0. See [paper](https://x.example/1.5) or https://x.example/2.5.
+```
+0.123
+```
+| bm25 | 0.933 | 1,234.5 ms |
+"""
+    assert check.numbers_in_text(text) == [
+        (1, "91.0%"),
+        (1, "0.8889"),
+        (1, "0.85"),
+        (6, "0.933"),
+        (6, "1,234.5"),
+    ]
+
+
+def test_whole_numbers_are_optional():
+    assert check.numbers_in_text("caught 44 of 60") == []
+    assert check.numbers_in_text("caught 44 of 60", whole=True) == [(1, "44"), (1, "60")]
+
+
+@pytest.mark.parametrize(
+    ("token", "found"),
+    [
+        ("0.909", True),
+        ("0.91", True),
+        ("90.9%", True),
+        ("91%", True),
+        ("0.908", False),
+        ("90.8%", False),
+        ("0.9089", False),
+        ("90.88", False),
+    ],
+)
+def test_matching_allows_rounding_but_not_drift(token, found):
+    assert (check.find_source(token, [("a", 0.90877)]) is not None) == found
+
+
+def test_rounding_uses_the_digits_shown():
+    assert check.find_source("0.9088", [("a", 0.90877)]) == "a"
+    assert check.find_source("0.9089", [("a", 0.90877)]) is None
+
+
+def test_result_formats(tmp_path):
+    (tmp_path / "a.json").write_text(json.dumps({"models": [{"model": "glm", "gini": 0.28}]}))
+    (tmp_path / "b.csv").write_text("name,score\nx,0.5\n")
+    (tmp_path / "c.jsonl").write_text('{"f1": 0.7}\n')
+    (tmp_path / "d.txt").write_text("p95 12.5 ms\n")
+    found = [
+        e for n in ("a.json", "b.csv", "c.jsonl") for e in check.numbers_in_results(tmp_path / n)
+    ]
+    assert found == [
+        ("a.json: models[glm].gini", 0.28),
+        ("b.csv: line 2, score", 0.5),
+        ("c.jsonl: [0].f1", 0.7),
+    ]
+    assert ("d.txt: line 1", 12.5) in check.numbers_in_results(tmp_path / "d.txt")
+
+
+def test_exit_codes(tmp_path, capsys):
+    results = tmp_path / "r.json"
+    results.write_text('{"f1": 0.8462}')
+    readme = tmp_path / "README.md"
+    readme.write_text("F1 is 0.846.")
+    assert check.main([str(readme), "--results", str(results)]) == 0
+    assert "r.json: f1" in capsys.readouterr().out
+    readme.write_text("F1 is 0.864.")
+    assert check.main([str(readme), "--results", str(results)]) == 1
+    assert "NO SOURCE" in capsys.readouterr().out
+    assert check.main([str(readme), "--results", str(tmp_path / "none.json")]) == 2

@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Match the numbers in a text file to the result files they should come from."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import re
+import sys
+from pathlib import Path
+
+NUMBER = re.compile(r"(?<![\w.,/#-])[-+\u2212]?\d+(?:,\d{3})*(?:\.\d+)?(?![\w-]|[.,]\d)\s?%?")
+SKIP = [
+    re.compile(r"https?://\S+"),
+    re.compile(r"\]\([^)]*\)"),  # link targets
+    re.compile(r"<!--.*?-->"),
+    re.compile(r"[<>=~^]=?\s?\d+(?:\.\d+)*"),  # version requirements
+    re.compile(r"\b(?:python|version|v)\s?\d+(?:\.\d+)+", re.I),
+]
+
+
+def numbers_in_text(text: str, whole: bool = False) -> list[tuple[int, str]]:
+    """(line, number) for each number outside code blocks, links and version strings."""
+    found, fenced = [], False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        for pattern in SKIP:
+            line = pattern.sub(" ", line)
+        for match in NUMBER.finditer(line):
+            token = match.group().strip()
+            if whole or "." in token or "%" in token:
+                found.append((number, token))
+    return found
+
+
+def _flatten(value: object, path: str):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _flatten(item, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            # A list of records is easier to follow by name than by position.
+            label = item.get("name") or item.get("model") if isinstance(item, dict) else None
+            yield from _flatten(item, f"{path}[{label or i}]")
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        yield path, float(value)
+
+
+def numbers_in_results(path: Path) -> list[tuple[str, float]]:
+    """(where, value) for every number in a JSON, JSON lines, CSV or plain text file."""
+    text = path.read_text(encoding="utf-8-sig")
+    if path.suffix == ".json":
+        return [(f"{path.name}: {where}", v) for where, v in _flatten(json.loads(text), "")]
+    if path.suffix == ".jsonl":
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        return [(f"{path.name}: {where}", v) for where, v in _flatten(rows, "")]
+    if path.suffix == ".csv":
+        out = []
+        for i, row in enumerate(csv.DictReader(text.splitlines()), 2):
+            for column, cell in row.items():
+                try:
+                    out.append((f"{path.name}: line {i}, {column}", float(cell)))
+                except (TypeError, ValueError):
+                    continue
+        return out
+    found = numbers_in_text(text.replace("```", ""), whole=True)
+    return [(f"{path.name}: line {line}", _parse(token)[0]) for line, token in found]
+
+
+def _parse(token: str) -> tuple[float, int, bool]:
+    """Value, digits after the point, and whether it is a percentage."""
+    percent = token.endswith("%")
+    digits = token.rstrip("% ").replace(",", "").replace("\u2212", "-")
+    return float(digits), len(digits.partition(".")[2]), percent
+
+
+def find_source(token: str, results: list[tuple[str, float]]) -> str | None:
+    """The first result that rounds to this number."""
+    value, places, percent = _parse(token)
+    slack = 0.5 * 10**-places + 1e-9
+    for where, result in results:
+        candidates = [result, result * 100] if percent else [result]
+        if any(abs(c - value) <= slack for c in candidates):
+            return where
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("document", type=Path)
+    parser.add_argument("--results", type=Path, nargs="+", required=True)
+    parser.add_argument("--all", action="store_true", help="also check whole numbers")
+    args = parser.parse_args(argv)
+    try:
+        results = [entry for path in args.results for entry in numbers_in_results(path)]
+        text = args.document.read_text(encoding="utf-8-sig")
+    except (OSError, ValueError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    missing = 0
+    checked = numbers_in_text(text, args.all)
+    for line, token in checked:
+        source = find_source(token, results)
+        missing += source is None
+        print(f"{args.document.name}:{line}  {token:<10} {source or 'NO SOURCE'}")
+    print(f"{len(checked)} numbers checked, {missing} without a source")
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

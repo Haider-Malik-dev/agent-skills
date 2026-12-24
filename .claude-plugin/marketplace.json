@@ -1,0 +1,12 @@
+{
+  "name": "haider-malik-dev",
+  "owner": { "name": "Haider Malik" },
+  "metadata": { "description": "Skills for checking AI projects before they are published." },
+  "plugins": [
+    {
+      "name": "ai-project-checks",
+      "source": "./",
+      "description": "Four checks for AI projects: reported numbers, retrieval scores, untrusted agent inputs and personal data in fixtures."
+    }
+  ]
+}

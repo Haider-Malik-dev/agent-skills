@@ -1,0 +1,8 @@
+{
+  "name": "ai-project-checks",
+  "version": "0.1.0",
+  "description": "Four checks for AI projects: reported numbers, retrieval scores, untrusted agent inputs and personal data in fixtures.",
+  "author": { "name": "Haider Malik" },
+  "homepage": "https://github.com/Haider-Malik-dev/agent-skills",
+  "license": "MIT"
+}
