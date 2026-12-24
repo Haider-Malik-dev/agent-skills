@@ -49,8 +49,8 @@ I ran them on my other repositories while writing them.
   numbers reserved for examples that the script did not know, such as the UK ranges for film and
   television. With those added it reports 5.
 - `check-reported-numbers` left 7 of 93 numbers in the README of
-  [intent-classifier](https://github.com/Haider-Malik-dev/intent-classifier) without a source. Three
-  came from a results file I had not passed in, the rest were hardware timings and a version number
+  [intent-classifier](https://github.com/Haider-Malik-dev/intent-classifier) without a source. Four
+  came from result files I had not passed in. The rest are a version number and two hand-timed figures
   that the text explains.
 
 ## Limits
