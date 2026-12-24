@@ -1,0 +1,73 @@
+import json
+import math
+
+import pytest
+from conftest import load_script
+
+score = load_script("score-retrieval", "score_retrieval")
+
+
+def test_scores_by_hand():
+    s = score.score_question({"a", "b"}, ["x", "a", "y", "b"], [1, 3, 5])
+    assert (s["hit@1"], s["hit@3"], s["recall@3"], s["recall@5"]) == (0, 1, 0.5, 1)
+    assert s["mrr@10"] == 0.5
+    gain = 1 / math.log2(3) + 1 / math.log2(5)
+    assert s["ndcg@10"] == pytest.approx(gain / (1 + 1 / math.log2(3)))
+
+
+def test_repeated_results_count_once():
+    repeated = score.score_question({"a"}, ["x", "x", "x", "a"], [2])
+    assert repeated["hit@2"] == 1
+    assert repeated["mrr@10"] == 0.5
+
+
+def test_perfect_and_empty_runs():
+    assert set(score.score_question({"a"}, ["a"], [1]).values()) == {1.0}
+    assert set(score.score_question({"a"}, [], [1]).values()) == {0.0}
+
+
+def write(path, rows):
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    return str(path)
+
+
+@pytest.fixture
+def files(tmp_path):
+    ids = [f"q{i}" for i in range(40)]
+    questions = [{"id": q, "relevant": ["a"]} for q in ids] + [{"id": "none", "relevant": []}]
+    good = [{"id": q, "results": ["a"]} for q in ids[:-1]]
+    bad = [{"id": q, "results": ["x", "a"]} for q in ids]
+    return {
+        "questions": write(tmp_path / "questions.jsonl", questions),
+        "good": write(tmp_path / "good.jsonl", good),
+        "bad": write(tmp_path / "bad.jsonl", bad),
+    }
+
+
+def test_comparison(files, capsys):
+    assert score.main([files["questions"], files["good"], "--baseline", files["bad"]]) == 0
+    out = capsys.readouterr().out
+    assert "40 questions" in out
+    assert "1 without a relevant passage left out" in out
+    assert "counted as misses: q39" in out
+    assert "clear difference" in next(
+        line for line in out.splitlines() if line.startswith("hit@1 ")
+    )
+
+
+def test_same_run_shows_no_difference(files, capsys):
+    score.main([files["questions"], files["good"], "--baseline", files["good"], "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["scores"]["hit@1"] == {
+        "score": 0.975,
+        "baseline": 0.975,
+        "difference_95pct": [0.0, 0.0],
+    }
+    assert report["misses"] == ["q39"]
+
+
+@pytest.mark.parametrize("rows", [[{"id": "a"}], [{"id": "a", "relevant": ["x"]}] * 2])
+def test_bad_question_files(tmp_path, files, rows, capsys):
+    path = write(tmp_path / "broken.jsonl", rows)
+    assert score.main([path, files["good"]]) == 2
+    assert "line" in capsys.readouterr().err
