@@ -28,6 +28,23 @@ def test_places_worth_reading(source, kind):
 
 
 @pytest.mark.parametrize(
+    ("source", "note"),
+    [
+        ("from subprocess import run\nrun(cmd, shell=True)", "subprocess.run with shell"),
+        ("import subprocess as sp\nsp.run(cmd)", "subprocess.run with a variable command"),
+        ("from os import system as sh\nsh(cmd)", "os.system"),
+        ("from pickle import loads\nloads(data)", "pickle.loads can execute what it loads"),
+        ("from requests import get\nget(url)", "requests.get with a variable address"),
+        ("from shutil import rmtree\nrmtree(path)", "shutil.rmtree changes a variable path"),
+        # Not in the lists under its full name, but still worth a look.
+        ("from io import open\nopen(path, 'w')", "open changes a variable path"),
+    ],
+)
+def test_calls_through_imported_names(source, note):
+    assert [(line, n) for line, _, n in find.scan_source(source)] == [(2, note)]
+
+
+@pytest.mark.parametrize(
     "source",
     [
         "{'role': 'user', 'content': 'Hello'}",
@@ -37,6 +54,8 @@ def test_places_worth_reading(source, kind):
         "httpx.get('https://example.com')",
         "open(path)",
         "open(path, 'rb')",
+        "from subprocess import run\nrun(['git', 'status'])",
+        "from tasks import run, get\nrun(cmd)\nget(url)",
         "'eval(x)'",
     ],
 )

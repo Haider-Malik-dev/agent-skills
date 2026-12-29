@@ -30,6 +30,7 @@ HTTP = {
 HTTP |= {"urllib.request.urlopen", "urlopen"}
 SENDERS = {"send_message", "sendmail", "send_email"}
 FILES = {"open", "shutil.rmtree", "os.remove", "os.unlink", "shutil.move"}
+KNOWN = CODE | LOADERS | HTTP | FILES
 
 
 def dotted(node: ast.AST) -> str:
@@ -39,6 +40,25 @@ def dotted(node: ast.AST) -> str:
     if isinstance(node, ast.Attribute):
         return f"{dotted(node.value)}.{node.attr}".lstrip(".")
     return ""
+
+
+def imported_names(tree: ast.AST) -> dict[str, str]:
+    """Full names behind ``import subprocess as sp`` and ``from os import system``."""
+    names = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update((a.asname, a.name) for a in node.names if a.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.update((a.asname or a.name, f"{node.module}.{a.name}") for a in node.names)
+    return names
+
+
+def called_name(node: ast.AST, imported: dict[str, str]) -> str:
+    """The name as written, or the full one when an import hides a call from the lists above."""
+    name = dotted(node)
+    head, dot, rest = name.partition(".")
+    full = f"{imported.get(head, head)}{dot}{rest}"
+    return full if full in KNOWN or full.startswith("subprocess.") else name
 
 
 def is_fixed(node: ast.AST | None) -> bool:
@@ -65,8 +85,8 @@ def is_built(node: ast.AST | None) -> bool:
     )
 
 
-def inspect_call(node: ast.Call) -> Iterator[tuple[str, str]]:
-    name = dotted(node.func)
+def inspect_call(node: ast.Call, imported: dict[str, str]) -> Iterator[tuple[str, str]]:
+    name = called_name(node.func, imported)
     last = name.rpartition(".")[2]
     keywords = {k.arg: k.value for k in node.keywords if k.arg}
     first = node.args[0] if node.args else keywords.get("url") or keywords.get("args")
@@ -120,9 +140,11 @@ def inspect_dict(node: ast.Dict) -> Iterator[tuple[str, str]]:
 
 def scan_source(source: str) -> list[tuple[int, str, str]]:
     found = []
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    imported = imported_names(tree)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            found += [(node.lineno, *hit) for hit in inspect_call(node)]
+            found += [(node.lineno, *hit) for hit in inspect_call(node, imported)]
         elif isinstance(node, ast.Dict):
             found += [(node.lineno, *hit) for hit in inspect_dict(node)]
     return sorted(set(found))
