@@ -71,3 +71,23 @@ def test_bad_question_files(tmp_path, files, rows, capsys):
     path = write(tmp_path / "broken.jsonl", rows)
     assert score.main([path, files["good"]]) == 2
     assert "line" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("results", ["a", {"a": 0.9}, [{"id": "a", "score": 0.9}], None])
+def test_results_must_be_a_list_of_ids(tmp_path, files, results, capsys):
+    run = write(tmp_path / "run.jsonl", [{"id": "q0", "results": results}])
+    assert score.main([files["questions"], run]) == 2
+    assert "line 1: results must be a list of passage ids" in capsys.readouterr().err
+
+
+def test_relevant_must_be_a_list_of_ids(tmp_path, files, capsys):
+    questions = write(tmp_path / "text.jsonl", [{"id": "q0", "relevant": "a"}])
+    assert score.main([questions, files["good"]]) == 2
+    assert "line 1: relevant must be a list of passage ids" in capsys.readouterr().err
+
+
+def test_numeric_ids_match_text_ids(tmp_path, capsys):
+    questions = write(tmp_path / "q.jsonl", [{"id": 1, "relevant": [12]}])
+    run = write(tmp_path / "r.jsonl", [{"id": "1", "results": ["12"]}])
+    assert score.main([questions, run, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["scores"]["hit@1"]["score"] == 1.0

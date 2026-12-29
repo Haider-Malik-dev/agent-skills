@@ -18,12 +18,15 @@ def read_jsonl(path: Path, field: str) -> dict[str, list[str]]:
             continue
         try:
             row = json.loads(line)
-            key, values = str(row["id"]), [str(v) for v in row[field]]
+            key, values = str(row["id"]), row[field]
         except (json.JSONDecodeError, KeyError, TypeError) as error:
             raise ValueError(f"{path.name} line {number}: needs id and {field}") from error
+        # A single string would be read letter by letter and score as a plain miss.
+        if not isinstance(values, list) or not all(isinstance(v, (str, int)) for v in values):
+            raise ValueError(f"{path.name} line {number}: {field} must be a list of passage ids")
         if key in rows:
             raise ValueError(f"{path.name} line {number}: id {key} appears twice")
-        rows[key] = values
+        rows[key] = [str(v) for v in values]
     return rows
 
 
