@@ -60,7 +60,7 @@ def test_values_are_masked(kind, value):
 
 def test_folder_scan(tmp_path, capsys):
     (tmp_path / "seed.sql").write_text(f"x\n{CASES[0][1]}\n")
-    (tmp_path / "logo.png").write_bytes(b"\x89PNG\xff\xfe")
+    (tmp_path / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
     (tmp_path / "node_modules").mkdir()
     (tmp_path / "node_modules" / "a.txt").write_text(CASES[0][1])
     assert scan.main([str(tmp_path)]) == 1
@@ -71,3 +71,11 @@ def test_folder_scan(tmp_path, capsys):
     assert "logo.png" in out
     (tmp_path / "seed.sql").write_text("a@example.com")
     assert scan.main([str(tmp_path)]) == 0
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "cp1252", "utf-16"])
+def test_text_is_scanned_in_other_encodings(tmp_path, capsys, encoding):
+    text = f"name,email\r\nZoë,{CASES[0][1]}\r\n"
+    (tmp_path / "customers.csv").write_bytes(text.encode(encoding))
+    assert scan.main([str(tmp_path)]) == 1
+    assert "customers.csv:2  email" in capsys.readouterr().out

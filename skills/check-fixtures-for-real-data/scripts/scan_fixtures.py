@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import re
 import sys
 from collections.abc import Iterator
@@ -124,6 +125,19 @@ def mask(kind: str, value: str) -> str:
     return "".join(reversed(out))
 
 
+def read_text(path: Path) -> str:
+    """UTF-8, or what a CSV from Excel and a file from Windows PowerShell are often saved in."""
+    data = path.read_bytes()
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16")
+    if b"\0" in data:
+        raise ValueError("binary")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
 def text_files(root: Path) -> Iterator[Path]:
     if root.is_file():
         yield root
@@ -145,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if path.stat().st_size > MAX_BYTES:
                 raise ValueError("too large")
-            text = path.read_text(encoding="utf-8-sig")
+            text = read_text(path)
         except (OSError, ValueError):
             skipped.append(path.as_posix())
             continue
