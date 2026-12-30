@@ -29,7 +29,8 @@ files the numbers came from.
    - **Stale or mistyped.** Correct it from the result file.
    - **Derived**, such as a difference between two scores. Recompute it and show the sum.
    - **From elsewhere**, such as a price or a figure from a paper. Check that the text says where
-     it comes from.
+     it comes from. If the check runs in CI, accept it there with `--known 0.25 4.5%`. Never do that
+     for a score of this project.
 5. Read the matched lines too. The script only knows that the value exists somewhere in the
    results. It cannot tell whether the sentence credits it to the right model, split or metric,
    and this is where the damaging mistakes are. The path it prints is there for that comparison.

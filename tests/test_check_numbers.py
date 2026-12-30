@@ -122,3 +122,18 @@ def test_wildcards_the_shell_did_not_expand(tmp_path, capsys):
     assert check.main([str(readme), "--results", *patterns]) == 0
     assert check.main([str(readme), "--results", str(tmp_path / "*.csv")]) == 2
     assert "no file matches" in capsys.readouterr().err
+
+
+def test_numbers_from_elsewhere_can_be_accepted(tmp_path, capsys):
+    (tmp_path / "r.json").write_text('{"f1": 0.8462}')
+    readme = tmp_path / "README.md"
+    readme.write_text("F1 is 0.846. A call costs $0.25, or 1,234.50 a day, 5.0% off. Change -0.3.")
+    args = [str(readme), "--results", str(tmp_path / "r.json"), "--known"]
+    assert check.main([*args, "0.25", "1234.5", "5%", "-0.3"]) == 0
+    out = capsys.readouterr().out
+    assert "README.md:1  0.25       given with --known" in out
+    assert "5 numbers checked, 0 without a source" in out
+    assert check.main([*args, "0.25", "1234.5", "5", "-0.3"]) == 1  # 5 is not 5%
+    assert "5.0%       NO SOURCE" in capsys.readouterr().out
+    assert check.main([*args, "price"]) == 2
+    assert "price is not a number" in capsys.readouterr().err

@@ -116,13 +116,33 @@ def expand(patterns: list[str]) -> list[Path]:
     return paths
 
 
+def known_values(tokens: list[str]) -> set[tuple[float, bool]]:
+    """Value and whether it is a percentage, for each number given with --known."""
+    values = set()
+    for token in tokens:
+        try:
+            value, _, percent = _parse(token)
+        except ValueError as error:
+            raise ValueError(f"--known: {token} is not a number") from error
+        values.add((value, percent))
+    return values
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("document", type=Path)
     parser.add_argument("--results", nargs="+", required=True)
     parser.add_argument("--all", action="store_true", help="also check whole numbers")
+    parser.add_argument(
+        "--known",
+        nargs="+",
+        default=[],
+        metavar="NUMBER",
+        help="numbers that come from elsewhere, such as a price, and need no result",
+    )
     args = parser.parse_args(argv)
     try:
+        known = known_values(args.known)
         results = [entry for path in expand(args.results) for entry in numbers_in_results(path)]
         text = args.document.read_text(encoding="utf-8-sig")
     except (OSError, ValueError) as error:
@@ -132,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     checked = numbers_in_text(text, args.all)
     for line, token in checked:
         source = find_source(token, results)
+        if source is None and _parse(token)[::2] in known:
+            source = "given with --known"
         missing += source is None
         print(f"{args.document.name}:{line}  {token:<10} {source or 'NO SOURCE'}")
     print(f"{len(checked)} numbers checked, {missing} without a source")

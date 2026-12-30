@@ -35,7 +35,8 @@ README.md:17  0.2849     scores_group.json: models[glm].gini
 ```
 
 It allows for rounding and for 0.91 written as 91%. A number that matches nothing is marked `NO SOURCE`
-and the exit code is 1, so it also works in CI.
+and the exit code is 1, so it also works in CI. Numbers that come from somewhere else, such as a price
+or a version, can be listed with `--known 0.25 2.16` so that they do not fail the check.
 
 ## What they found in my own projects
 
