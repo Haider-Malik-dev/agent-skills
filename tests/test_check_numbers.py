@@ -110,3 +110,15 @@ def test_exit_codes(tmp_path, capsys):
     assert check.main([str(readme), "--results", str(results)]) == 1
     assert "NO SOURCE" in capsys.readouterr().out
     assert check.main([str(readme), "--results", str(tmp_path / "none.json")]) == 2
+
+
+def test_wildcards_the_shell_did_not_expand(tmp_path, capsys):
+    (tmp_path / "runs" / "a").mkdir(parents=True)
+    (tmp_path / "runs" / "a" / "m.json").write_text('{"f1": 0.8462}')
+    (tmp_path / "[old].json").write_text('{"f1": 0.71}')  # a name, not a pattern
+    readme = tmp_path / "README.md"
+    readme.write_text("F1 is 0.846, before 0.71.")
+    patterns = [str(tmp_path / "*" / "a" / "*.json"), str(tmp_path / "[old].json")]
+    assert check.main([str(readme), "--results", *patterns]) == 0
+    assert check.main([str(readme), "--results", str(tmp_path / "*.csv")]) == 2
+    assert "no file matches" in capsys.readouterr().err

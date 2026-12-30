@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import glob
 import json
 import re
 import sys
@@ -104,14 +105,25 @@ def find_source(token: str, results: list[tuple[str, float]]) -> str | None:
     return None
 
 
+def expand(patterns: list[str]) -> list[Path]:
+    """The files behind each path. PowerShell and cmd pass wildcards on as they are."""
+    paths: list[Path] = []
+    for pattern in patterns:
+        found = [pattern] if Path(pattern).exists() else sorted(glob.glob(pattern, recursive=True))
+        if not found:
+            raise FileNotFoundError(f"no file matches {pattern}")
+        paths += map(Path, found)
+    return paths
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("document", type=Path)
-    parser.add_argument("--results", type=Path, nargs="+", required=True)
+    parser.add_argument("--results", nargs="+", required=True)
     parser.add_argument("--all", action="store_true", help="also check whole numbers")
     args = parser.parse_args(argv)
     try:
-        results = [entry for path in args.results for entry in numbers_in_results(path)]
+        results = [entry for path in expand(args.results) for entry in numbers_in_results(path)]
         text = args.document.read_text(encoding="utf-8-sig")
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
