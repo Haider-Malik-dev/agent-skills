@@ -63,6 +63,41 @@ def test_fixed_or_harmless_calls_are_left_out(source):
     assert find.scan_source(source) == []
 
 
+@pytest.mark.parametrize(
+    ("source", "name"),
+    [
+        ("http = httpx.Client()\nhttp.post(url, json=body)", "http.post"),
+        ("async def f():\n async with httpx.AsyncClient() as c: await c.get(url)", "c.get"),
+        ("with requests.Session() as s: s.delete(f'{base}/{id}')", "s.delete"),
+        ("from aiohttp import ClientSession\nasync def f(s: ClientSession): s.get(url)", "s.get"),
+        ("self.http = httpx.Client()\nself.http.stream('GET', url)", "self.http.stream"),
+        ("self.http = http or httpx.Client()\nself.http.get(url)", "self.http.get"),
+        ("def f(http: httpx.Client | None): http.get(url)", "http.get"),
+        ("httpx.Client(timeout=5).get(url)", "get"),
+        ("requests.patch(url)", "requests.patch"),
+        ("requests.request('GET', url)", "requests.request"),
+        ("httpx.stream('GET', url=url)", "httpx.stream"),
+    ],
+)
+def test_requests_through_a_client_or_with_a_method(source, name):
+    notes = [(kind, note) for _, kind, note in find.scan_source(source)]
+    assert notes == [("network", f"{name} with a variable address")]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "http = httpx.Client()\nhttp.get('https://example.com/rates')",
+        "requests.request('GET', 'https://example.com')",
+        "requests.request(method, 'https://example.com')",
+        "http = httpx.Client()\nhttp.close()\nrow.get(key)",
+        "from .web import Client\nhttp = Client()\nhttp.get(key)",
+    ],
+)
+def test_fixed_addresses_and_other_objects_are_left_out(source):
+    assert find.scan_source(source) == []
+
+
 SQL_NOTES = {
     "built": "cur.execute with SQL built from strings",
     "variable": "cur.execute with SQL from a variable",

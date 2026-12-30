@@ -26,13 +26,16 @@ LOADERS = {"pickle.load", "pickle.loads", "joblib.load", "torch.load", "yaml.loa
 SQL_METHODS = {"execute", "executemany", "executescript"}
 # SQLAlchemy: a statement put together by these keeps values apart from the SQL.
 SQL_BUILDERS = {"select", "insert", "update", "delete", "union", "union_all"}
-HTTP = {
-    f"{lib}.{verb}" for lib in ("requests", "httpx") for verb in ("get", "post", "put", "request")
-}
+VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "request", "stream"}
+HTTP = {f"{lib}.{verb}" for lib in ("requests", "httpx") for verb in VERBS}
 HTTP |= {"urllib.request.urlopen", "urlopen"}
+HTTP_CLIENTS = {
+    "requests.Session", "requests.session", "httpx.Client", "httpx.AsyncClient",
+    "aiohttp.ClientSession",
+}  # fmt: skip
 SENDERS = {"send_message", "sendmail", "send_email"}
 FILES = {"open", "shutil.rmtree", "os.remove", "os.unlink", "shutil.move"}
-KNOWN = CODE | LOADERS | HTTP | FILES
+KNOWN = CODE | LOADERS | HTTP | HTTP_CLIENTS | FILES
 
 Values = dict[str, list[ast.expr | None]]
 
@@ -63,6 +66,38 @@ def called_name(node: ast.AST, imported: dict[str, str]) -> str:
     head, dot, rest = name.partition(".")
     full = f"{imported.get(head, head)}{dot}{rest}"
     return full if full in KNOWN or full.startswith("subprocess.") else name
+
+
+def http_clients(tree: ast.AST, imported: dict[str, str]) -> set[str]:
+    """Names that hold an HTTP client: ``http`` or ``self.http`` after ``= httpx.Client()``."""
+    names = set()
+    for node in ast.walk(tree):
+        targets: list[ast.AST | None] = []
+        value: ast.AST | None = None
+        if isinstance(node, ast.Assign):
+            targets, value = list(node.targets), node.value
+        elif isinstance(node, ast.NamedExpr):
+            targets, value = [node.target], node.value
+        elif isinstance(node, ast.withitem):
+            targets, value = [node.optional_vars], node.context_expr
+        elif isinstance(node, ast.AnnAssign):
+            targets, value = [node.target], node.annotation
+        elif isinstance(node, ast.arg):
+            targets, value = [ast.Name(node.arg)], node.annotation
+        if is_http_client(value, imported):
+            names.update(dotted(target) for target in targets if target)
+    return names - {""}
+
+
+def is_http_client(node: ast.AST | None, imported: dict[str, str]) -> bool:
+    """True for ``httpx.Client(...)``, and for ``httpx.Client`` as the type of an argument."""
+    if isinstance(node, ast.BoolOp):  # http or httpx.Client()
+        return any(is_http_client(part, imported) for part in node.values)
+    if isinstance(node, ast.BinOp):  # httpx.Client | None
+        return any(is_http_client(part, imported) for part in (node.left, node.right))
+    if isinstance(node, ast.Call):
+        node = node.func
+    return node is not None and called_name(node, imported) in HTTP_CLIENTS
 
 
 def is_fixed(node: ast.AST | None) -> bool:
@@ -171,8 +206,20 @@ def is_built_text(content: ast.expr | None, values: Values) -> bool:
     return False
 
 
+def is_request(node: ast.Call, imported: dict[str, str], clients: set[str]) -> bool:
+    """True for ``httpx.get(...)`` and for the same call on a client or session."""
+    if called_name(node.func, imported) in HTTP:
+        return True
+    if not isinstance(node.func, ast.Attribute) or node.func.attr not in VERBS:
+        return False
+    owner = node.func.value
+    if isinstance(owner, ast.Call):  # httpx.Client().get(...)
+        return is_http_client(owner, imported)
+    return dotted(owner) in clients
+
+
 def inspect_call(
-    node: ast.Call, imported: dict[str, str], values: Values
+    node: ast.Call, imported: dict[str, str], values: Values, clients: set[str]
 ) -> Iterator[tuple[str, str]]:
     name = called_name(node.func, imported)
     last = name.rpartition(".")[2]
@@ -195,8 +242,12 @@ def inspect_call(
         yield "runs code", f"{name} can execute what it loads"
     if last in SQL_METHODS and (source := sql_source(first, values)):
         yield "database", f"{name} with SQL {source}"
-    if name in HTTP and not is_fixed(first):
-        yield "network", f"{name} with a variable address"
+    if is_request(node, imported, clients):
+        # request("GET", url) and stream("GET", url) take the address second.
+        second = last in ("request", "stream")
+        address = keywords.get("url") or next(iter(node.args[second:]), None)
+        if not is_fixed(address):
+            yield "network", f"{name} with a variable address"
     if last in SENDERS:
         yield "sends", name
     if name in FILES and not is_fixed(first):
@@ -229,9 +280,10 @@ def scan_source(source: str) -> list[tuple[int, str, str]]:
     found = []
     tree = ast.parse(source)
     imported, values = imported_names(tree), assigned_values(tree)
+    clients = http_clients(tree, imported)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            found += [(node.lineno, *hit) for hit in inspect_call(node, imported, values)]
+            found += [(node.lineno, *hit) for hit in inspect_call(node, imported, values, clients)]
         elif isinstance(node, ast.Dict):
             found += [(node.lineno, *hit) for hit in inspect_dict(node, values)]
     return sorted(set(found))
