@@ -10,12 +10,23 @@ import re
 import sys
 from pathlib import Path
 
-NUMBER = re.compile(r"(?<![\w.,/#-])[-+\u2212]?\d+(?:,\d{3})*(?:\.\d+)?(?![\w-]|[.,]\d)\s?%?")
+# Decimals and percentages in any company: F1=0.99, ~12.5 ms, 7.5ms, .91, 0.81/0.79, 2.5e-5. Not as
+# part of a name, version, date, id or path: GPT-4.1, 1.2.3, 24.12.2026, 0.1a2b, runs/0.5/.
+MEASURE = re.compile(
+    r"(?<![\w.#-])(?<![A-Za-z_.]/)"
+    r"[-+\u2212]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d{1,2})?"
+    r"(?!\.?\d|[A-Za-z\u00b5\u03bc]*[\d_])\s?%?"
+)
+# Whole numbers are everywhere, so only those that stand alone.
+WHOLE = re.compile(r"(?<![\w.,/#-])[-+\u2212]?\d+(?:,\d{3})*(?![\w-]|[.,]\d|\s?%)")
+# The hyphen in 0.4-0.5, 7.5ms-9.5ms and 5-10% is no minus sign.
+RANGE = re.compile(r"(\d(?:\s?%|(?![eE]-)[A-Za-z\u00b5\u03bc]{1,3})?)-(?=\d*\.\d|\d+\s?%)")
 SKIP = [
     re.compile(r"https?://\S+"),
     re.compile(r"\]\([^)]*\)"),  # link targets
     re.compile(r"<!--.*?-->"),
-    re.compile(r"[<>=~^]=?\s?\d+(?:\.\d+)*"),  # version requirements
+    # Version requirements: numpy>=2.0 and ^18.2, but not F1 = 0.99 or recall >= 0.95.
+    re.compile(r"(?:(?<=[\w\]])(?:[<>~!=]=|[<>])|\^)\d+(?:\.\d+)*(?!\s?%)"),
     re.compile(r"\b(?:python|version|v)\s?\d+(?:\.\d+)+", re.I),
 ]
 
@@ -31,10 +42,11 @@ def numbers_in_text(text: str, whole: bool = False) -> list[tuple[int, str]]:
             continue
         for pattern in SKIP:
             line = pattern.sub(" ", line)
-        for match in NUMBER.finditer(line):
-            token = match.group().strip()
-            if whole or "." in token or "%" in token:
-                found.append((number, token))
+        line = RANGE.sub(r"\1 to ", line)
+        matches = [m for m in MEASURE.finditer(line) if re.search(r"[.%]|[eE]-", m.group())]
+        if whole:
+            matches = sorted([*matches, *WHOLE.finditer(line)], key=lambda m: m.start())
+        found += [(number, m.group().strip()) for m in matches]
     return found
 
 
@@ -75,8 +87,10 @@ def numbers_in_results(path: Path) -> list[tuple[str, float]]:
 def _parse(token: str) -> tuple[float, int, bool]:
     """Value, digits after the point, and whether it is a percentage."""
     percent = token.endswith("%")
-    digits = token.rstrip("% ").replace(",", "").replace("\u2212", "-")
-    return float(digits), len(digits.partition(".")[2]), percent
+    digits = token.rstrip("% ").replace(",", "").replace("\u2212", "-").lower()
+    mantissa, _, exponent = digits.partition("e")
+    places = len(mantissa.partition(".")[2]) - int(exponent or 0)
+    return float(digits), places, percent
 
 
 def find_source(token: str, results: list[tuple[str, float]]) -> str | None:

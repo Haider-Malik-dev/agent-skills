@@ -48,16 +48,18 @@ I ran them on my other repositories while writing them.
   [pii-redactor](https://github.com/Haider-Malik-dev/pii-redactor). All were invented, but several were
   numbers reserved for examples that the script did not know, such as the UK ranges for film and
   television. With those added it reports 5.
-- `check-reported-numbers` left 7 of 93 numbers in the README of
-  [intent-classifier](https://github.com/Haider-Malik-dev/intent-classifier) without a source. Four
-  came from result files I had not passed in. The rest are a version number and two hand-timed figures
-  that the text explains.
+- `check-reported-numbers` leaves 10 of 99 numbers in the README of
+  [intent-classifier](https://github.com/Haider-Malik-dev/intent-classifier) without a source, at commit
+  `89c7071` and with `--results reports/*/metrics.json`. Five are validation scores and training times
+  that those files do not hold. The rest are a version number, a model size, an estimate that the text
+  explains and a setting that is named twice.
 
 ## Limits
 
 - The scripts are tested. How reliably Claude picks each skill from its description is not measured.
 - `check-reported-numbers` knows that a value exists in the results, not that the sentence credits it to
-  the right model. The skill asks Claude to compare the two.
+  the right model. The skill asks Claude to compare the two. It takes `numpy>=2.0` for a version and
+  leaves it out, and does the same with `recall>=0.95` if there are no spaces.
 - `review-agent-inputs` parses Python only and lists places to read. It does not find vulnerabilities.
 - `check-fixtures-for-real-data` looks for emails, phone numbers, cards, IBANs and US social security
   numbers. Names and addresses need a person, or a tool such as pii-redactor.

@@ -23,6 +23,35 @@ Needs Python 3.12 and numpy>=2.0. See [paper](https://x.example/1.5) or https://
     ]
 
 
+@pytest.mark.parametrize(
+    ("text", "numbers"),
+    [
+        ("F1 = 0.99, accuracy=99.9%, recall >= 0.95", ["0.99", "99.9%", "0.95"]),
+        ("~12.5 ms, <0.001, p95 of 7.5ms, 3.5x faster", ["12.5", "0.001", "7.5", "3.5"]),
+        ("0.4-0.5, 7.5ms-9.5ms, 40%-50%, 5-10%", ["0.4", "0.5", "7.5", "9.5", "40%", "50%", "10%"]),
+        ("a 2.5-point lead", ["2.5"]),
+        ("precision .91, change -.02", [".91", "-.02"]),
+        ("0.81/0.79 and 0.91,0.92", ["0.81", "0.79", "0.91", "0.92"]),
+        ("learning rate 2.5e-5, then 1e-6", ["2.5e-5", "1e-6"]),
+    ],
+)
+def test_numbers_are_read_however_they_are_written(text, numbers):
+    assert [n for _, n in check.numbers_in_text(text)] == numbers
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "numpy>=2.0, torch==2.5.1, typer[all]>=0.15, pandas<3.0 and ^18.2",
+        "GPT-4.1, claude-3.5, qwen2.5 and v1.2.3",
+        "2026-12-24, 24.12.2026, 10.0.0.1, 1,234 rows and reports/0.5/a.txt",
+        "commits 0.1a2b, 1234e56 and 12e4567",
+    ],
+)
+def test_versions_names_and_dates_are_left_out(text):
+    assert check.numbers_in_text(text) == []
+
+
 def test_whole_numbers_are_optional():
     assert check.numbers_in_text("caught 44 of 60") == []
     assert check.numbers_in_text("caught 44 of 60", whole=True) == [(1, "44"), (1, "60")]
@@ -38,6 +67,10 @@ def test_whole_numbers_are_optional():
         ("0.908", False),
         ("90.8%", False),
         ("0.9089", False),
+        (".91", True),
+        (".92", False),
+        ("9.1e-1", True),
+        ("9.2e-1", False),
         ("90.88", False),
     ],
 )
