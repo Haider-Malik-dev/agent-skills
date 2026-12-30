@@ -155,6 +155,7 @@ SQL_NOTES = {
         ("sql = reply.text\ncur.execute(sql)", "variable"),
         ("sql, limit = parse(reply)\ncur.execute(sql)", "variable"),
         ("cur.execute(text(sql))", "variable"),
+        ("sql = reply.text\nsql = text(sql)\ncur.execute(sql)", "variable"),
         ("sql = f'SELECT * FROM {table}'\ncur.execute(sql)", "built"),
         ("sql = 'SELECT * FROM t'\nsql += ' WHERE ' + where\ncur.execute(sql)", "built"),
         ("base = 'SELECT ' + cols\nsql = base\ncur.execute(sql)", "built"),
@@ -172,6 +173,7 @@ def test_sql_that_is_not_written_in_the_call(source, note):
         "cur.execute(text('SELECT 1'))",
         "session.execute(select(User).where(User.id == x))",
         "a = b\nb = a\ncur.fetchone()",
+        "sql = 'SELECT 1'\nsql = text(sql)\ncur.execute(sql)",
     ],
 )
 def test_sql_fixed_in_the_file_is_left_out(source):
@@ -204,3 +206,13 @@ def test_folder_scan(tmp_path, capsys):
     assert [(h["line"], h["kind"]) for h in report["hits"]] == [(2, "runs code")]
     assert len(report["unreadable"]) == 1
     assert find.main([str(tmp_path / "missing")]) == 2
+
+
+def test_one_odd_file_does_not_stop_the_scan(tmp_path, capsys):
+    (tmp_path / "a_deep.py").write_text("x = " + "+".join(["a"] * 30_000))
+    latin = "# -*- coding: latin-1 -*-\nname = 'Jos\u00e9'\neval(reply)\n"
+    (tmp_path / "b_latin.py").write_bytes(latin.encode("latin-1"))
+    assert find.main([str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "b_latin.py:3  eval" in out
+    assert "could not read" in out and "a_deep.py: " in out

@@ -192,13 +192,17 @@ def names_called(node: ast.expr) -> set[str]:
     return names
 
 
-def sql_source(node: ast.expr | None, values: Values) -> str | None:
+def sql_source(
+    node: ast.expr | None, values: Values, seen: frozenset[ast.expr] = frozenset()
+) -> str | None:
     """How outside text could get into the SQL, or None when it is written in the file."""
     found = set()
     for sql in possible(node, values) if node else ():
         called = names_called(sql)
+        if sql in seen:  # sql = text(sql)
+            continue
         if called == {"text"} and sql.args:  # SQLAlchemy again
-            found.add(sql_source(sql.args[0], values))
+            found.add(sql_source(sql.args[0], values, seen | {sql}))
         elif is_built(sql):
             found.add("built from strings")
         elif not is_fixed(sql) and not called & SQL_BUILDERS:
@@ -302,7 +306,7 @@ def inspect_dict(node: ast.Dict, values: Values) -> Iterator[tuple[str, str]]:
         yield "prompt", f"{role} message is built from variables"
 
 
-def scan_source(source: str) -> list[tuple[int, str, str]]:
+def scan_source(source: str | bytes) -> list[tuple[int, str, str]]:
     found = []
     tree = ast.parse(source)
     imported, values = imported_names(tree), assigned_values(tree)
@@ -335,9 +339,12 @@ def main(argv: list[str] | None = None) -> int:
     files = python_files(args.path)
     for path in files:
         try:
-            for line, kind, note in scan_source(path.read_text(encoding="utf-8-sig")):
+            # Bytes, because a Python file can name its own encoding in the first line.
+            for line, kind, note in scan_source(path.read_bytes()):
                 hits.append({"kind": kind, "file": path.as_posix(), "line": line, "note": note})
-        except (SyntaxError, ValueError) as error:
+        except RecursionError:
+            unreadable.append(f"{path.as_posix()}: nested too deeply")
+        except (OSError, SyntaxError, ValueError, MemoryError) as error:
             unreadable.append(f"{path.as_posix()}: {error}")
     if args.json:
         print(json.dumps({"files": len(files), "hits": hits, "unreadable": unreadable}, indent=2))
