@@ -208,6 +208,35 @@ def test_folder_scan(tmp_path, capsys):
     assert find.main([str(tmp_path / "missing")]) == 2
 
 
+def cell(source, kind="code"):
+    return {"cell_type": kind, "source": source, "metadata": {}}
+
+
+def test_notebooks(tmp_path, capsys):
+    cells = [
+        cell("# eval(reply) is explained here", "markdown"),
+        cell(["%pip install httpx\n", "import httpx\n", "http = httpx.Client()"]),
+        cell("%%bash\nif true; then echo hi; fi"),
+        cell("%%time\nfiles = !ls\nif files:\n    !echo {files}\nawait http.get(url)"),
+        cell("print 'old'"),
+        cell("eval(reply\n% values)"),
+    ]
+    path = tmp_path / "agent.ipynb"
+    path.write_text(json.dumps({"cells": cells, "nbformat": 4}), encoding="utf-8")
+    (tmp_path / "list.ipynb").write_text("[]")
+    assert find.main([str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "agent.ipynb cell 4, line 5  http.get with a variable address" in out
+    assert "agent.ipynb cell 6, line 1  eval" in out
+    assert "agent.ipynb cell 5: " in out
+    assert "list.ipynb: not a notebook" in out
+    assert out.endswith("0 Python files and 2 notebooks, 2 places to read\n")
+
+    find.main([str(path), "--json"])
+    hits = json.loads(capsys.readouterr().out)["hits"]
+    assert [(h["cell"], h["line"]) for h in hits] == [(4, 5), (6, 1)]
+
+
 def test_one_odd_file_does_not_stop_the_scan(tmp_path, capsys):
     (tmp_path / "a_deep.py").write_text("x = " + "+".join(["a"] * 30_000))
     latin = "# -*- coding: latin-1 -*-\nname = 'Jos\u00e9'\neval(reply)\n"

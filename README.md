@@ -63,7 +63,9 @@ I ran them on my other repositories while writing them.
 - `check-reported-numbers` knows that a value exists in the results, not that the sentence credits it to
   the right model. The skill asks Claude to compare the two. It takes `numpy>=2.0` for a version and
   leaves it out, and does the same with `recall>=0.95` if there are no spaces.
-- `review-agent-inputs` parses Python only and lists places to read. It does not find vulnerabilities.
+- `review-agent-inputs` parses Python files and Jupyter notebooks only and lists places to read. It does
+  not find vulnerabilities. In a notebook it leaves out shell commands (`!`, `%%bash`), and it numbers
+  the cells from the top, text cells included.
 - `check-fixtures-for-real-data` looks for emails, phone numbers, cards, IBANs and US social security
   numbers. Names and addresses need a person, or a tool such as pii-redactor. A phone number without a
   country code has to look like one from the US, the UK or Pakistan.

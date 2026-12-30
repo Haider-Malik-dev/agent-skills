@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""List the lines of a Python agent worth reading first in a security review."""
+"""List the lines of a Python agent or notebook worth reading first in a security review."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-SKIP_FOLDERS = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
+SKIP_FOLDERS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist", ".ipynb_checkpoints",
+}  # fmt: skip
 
 MODEL_CALLS = (
     "messages.create",
@@ -52,6 +54,10 @@ FILES = {
     "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
 }  # fmt: skip
 KNOWN = CODE | COMMANDS | LOADERS | HTTP | HTTP_CLIENTS | FILES
+
+# !pip install and %matplotlib, also as files = !ls. They are commands of the notebook, not Python.
+NOTEBOOK_COMMAND = re.compile(r"^([ \t]*)(?:[\w, \t]+=[ \t]*)?[%!?].*$", re.M)
+PYTHON_CELLS = {"%%time", "%%timeit", "%%capture"}
 
 Values = dict[str, list[ast.expr | None]]
 
@@ -319,11 +325,65 @@ def scan_source(source: str | bytes) -> list[tuple[int, str, str]]:
     return sorted(set(found))
 
 
+def is_python(code: str) -> bool:
+    try:
+        ast.parse(code)
+    except SyntaxError:
+        return False
+    return True
+
+
+def notebook_source(text: str) -> tuple[str, list[tuple[int, int]], list[str]]:
+    """The code of a notebook as one file, the (cell, line) of each line, and cells left out."""
+    lines, places, unreadable = [], [], []
+    for number, cell in enumerate(json.loads(text)["cells"], 1):
+        if cell["cell_type"] != "code":
+            continue
+        code = "".join(cell["source"])  # a list of lines, or one string
+        if code.lstrip().startswith("%%"):  # %%bash and %%html are not Python, %%time is
+            magic, _, code = code.lstrip().partition("\n")
+            if magic.split()[0] not in PYTHON_CELLS:
+                continue
+            code = f"pass\n{code}"
+        try:
+            if not is_python(code):  # only then, as a line of plain Python can start with % too
+                code = NOTEBOOK_COMMAND.sub(r"\1pass", code)
+                ast.parse(code)
+        except SyntaxError as error:
+            unreadable.append(f"cell {number}: {error}")
+            continue
+        for i, line in enumerate(code.split("\n"), 1):
+            lines.append(line)
+            places.append((number, i))
+    return "\n".join(lines), places, unreadable
+
+
+def scan_file(path: Path) -> tuple[list[dict], list[str]]:
+    """The hits in one file, and what could not be read."""
+    name = path.as_posix()
+    if path.suffix != ".ipynb":
+        # Bytes, because a Python file can name its own encoding in the first line.
+        hits = scan_source(path.read_bytes())
+        return [{"kind": k, "file": name, "line": n, "note": note} for n, k, note in hits], []
+    try:
+        source, places, unreadable = notebook_source(path.read_text(encoding="utf-8-sig"))
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("not a notebook with cells") from error
+    hits = []
+    for number, kind, note in scan_source(source):
+        cell, line = places[number - 1]
+        hits.append({"kind": kind, "file": name, "cell": cell, "line": line, "note": note})
+    return hits, [f"{name} {problem}" for problem in unreadable]
+
+
 def python_files(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
     return sorted(
-        p for p in root.rglob("*.py") if not SKIP_FOLDERS & set(p.relative_to(root).parts)
+        p
+        for pattern in ("*.py", "*.ipynb")
+        for p in root.rglob(pattern)
+        if not SKIP_FOLDERS & set(p.relative_to(root).parts)
     )
 
 
@@ -339,23 +399,27 @@ def main(argv: list[str] | None = None) -> int:
     files = python_files(args.path)
     for path in files:
         try:
-            # Bytes, because a Python file can name its own encoding in the first line.
-            for line, kind, note in scan_source(path.read_bytes()):
-                hits.append({"kind": kind, "file": path.as_posix(), "line": line, "note": note})
+            found, problems = scan_file(path)
         except RecursionError:
             unreadable.append(f"{path.as_posix()}: nested too deeply")
         except (OSError, SyntaxError, ValueError, MemoryError) as error:
             unreadable.append(f"{path.as_posix()}: {error}")
+        else:
+            hits += found
+            unreadable += problems
     if args.json:
         print(json.dumps({"files": len(files), "hits": hits, "unreadable": unreadable}, indent=2))
         return 0
     for kind in sorted({h["kind"] for h in hits}):
         print(kind)
         for h in (h for h in hits if h["kind"] == kind):
-            print(f"  {h['file']}:{h['line']}  {h['note']}")
+            cell = f" cell {h['cell']}, line " if "cell" in h else ":"
+            print(f"  {h['file']}{cell}{h['line']}  {h['note']}")
     for problem in unreadable:
         print(f"could not read {problem}")
-    print(f"{len(files)} Python files, {len(hits)} places to read")
+    notebooks = sum(path.suffix == ".ipynb" for path in files)
+    also = f" and {notebooks} notebooks" if notebooks else ""
+    print(f"{len(files) - notebooks} Python files{also}, {len(hits)} places to read")
     return 0
 
 
