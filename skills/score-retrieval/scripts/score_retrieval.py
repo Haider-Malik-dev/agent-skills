@@ -93,15 +93,20 @@ def main(argv: list[str] | None = None) -> int:
             entry["difference_95pct"] = [round(low, 4), round(high, 4)]
         report[name] = entry
     misses = [q for q, s in ours.items() if s["mrr@10"] == 0]
+    absent = {"run": [q for q in questions if q not in run]}
+    if baseline is not None:
+        absent["baseline"] = [q for q in questions if q not in baseline]
 
     if args.json:
-        print(json.dumps({"questions": len(questions), "scores": report, "misses": misses}))
+        body = {"questions": len(questions), "scores": report, "misses": misses}
+        print(json.dumps({**body, **{f"not_in_{name}": ids for name, ids in absent.items()}}))
         return 0
     print(f"{len(questions)} questions")
     if skipped := len(labelled) - len(questions):
         print(f"{skipped} without a relevant passage left out")
-    if absent := [q for q in questions if q not in run]:
-        print(f"{len(absent)} not in the run, counted as misses: {', '.join(absent[:10])}")
+    for name, ids in absent.items():
+        if ids:
+            print(f"{len(ids)} not in the {name}, counted as misses: {', '.join(ids[:10])}")
     for name, entry in report.items():
         line = f"{name:<11}{entry['score']:.3f}"
         if theirs:

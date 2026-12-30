@@ -47,6 +47,8 @@ all. If it did not, no prompt will fix the answer. This skill scores the search 
 - `mrr@10` rewards putting the first relevant passage near the top.
 - The baseline comparison prints a 95% interval for the difference. If it contains 0, the data
   does not show an improvement. Say that, instead of quoting the higher number.
+- A question that a run or the baseline skipped counts as a miss, and the script says how many there
+  were. If the baseline skipped some, the improvement looks larger than it is: complete that run first.
 - With 30 questions, one question moves `hit@1` by 0.033. Collect more before choosing between
   systems that differ by one or two.
 

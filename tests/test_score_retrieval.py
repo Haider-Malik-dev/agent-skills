@@ -66,6 +66,19 @@ def test_same_run_shows_no_difference(files, capsys):
     assert report["misses"] == ["q39"]
 
 
+def test_questions_missing_from_the_baseline_are_named(tmp_path, files, capsys):
+    half = [{"id": f"q{i}", "results": ["a"]} for i in range(20)]
+    args = [files["questions"], files["good"], "--baseline", write(tmp_path / "half.jsonl", half)]
+    assert score.main(args) == 0
+    out = capsys.readouterr().out
+    assert "1 not in the run, counted as misses: q39" in out
+    assert "20 not in the baseline, counted as misses: q20, q21" in out
+    score.main([*args, "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["not_in_run"] == ["q39"]
+    assert report["not_in_baseline"] == [f"q{i}" for i in range(20, 40)]
+
+
 @pytest.mark.parametrize("rows", [[{"id": "a"}], [{"id": "a", "relevant": ["x"]}] * 2])
 def test_bad_question_files(tmp_path, files, rows, capsys):
     path = write(tmp_path / "broken.jsonl", rows)
