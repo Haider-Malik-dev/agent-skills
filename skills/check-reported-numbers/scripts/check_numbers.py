@@ -9,6 +9,7 @@ import glob
 import json
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 # Decimals and percentages in any company: F1=0.99, ~12.5 ms, 7.5ms, .91, 0.81/0.79, 2.5e-5. Not as
@@ -22,6 +23,8 @@ MEASURE = re.compile(
 WHOLE = re.compile(r"(?<![\w.,/#-])[-+\u2212]?\d+(?:,\d{3})*(?![\w-]|[.,]\d|\s?%)")
 # The hyphen in 0.4-0.5, 7.5ms-9.5ms and 5-10% is no minus sign.
 RANGE = re.compile(r"(\d(?:\s?%|(?![eE]-)[A-Za-z\u00b5\u03bc]{1,3})?)-(?=\d*\.\d|\d+\s?%)")
+# ```json opens a code block, but ```0.91``` is code inside a line.
+FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")
 SKIP = [
     re.compile(r"https?://\S+"),
     re.compile(r"\]\([^)]*\)"),  # link targets
@@ -32,15 +35,28 @@ SKIP = [
 ]
 
 
+def prose(text: str) -> Iterator[tuple[int, str]]:
+    """The numbered lines outside code blocks and comments, by the rules of Markdown."""
+    fence, comment = "", False
+    for number, line in enumerate(text.splitlines(), 1):
+        start = line.strip()
+        if fence:  # ends with at least as many of the same character, and nothing else
+            if len(start) >= len(fence) and set(start) == {fence[0]}:
+                fence = ""
+        elif comment or start.startswith("<!--"):
+            comment = "-->" not in line
+            if not comment:
+                yield number, line.partition("-->")[2]
+        elif opening := FENCE.match(start):
+            fence = opening.group(1)
+        else:
+            yield number, line
+
+
 def numbers_in_text(text: str, whole: bool = False) -> list[tuple[int, str]]:
     """(line, number) for each number outside code blocks, links and version strings."""
-    found, fenced = [], False
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
+    found = []
+    for number, line in prose(text):
         for pattern in SKIP:
             line = pattern.sub(" ", line)
         line = RANGE.sub(r"\1 to ", line)

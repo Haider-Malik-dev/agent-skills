@@ -52,6 +52,28 @@ def test_versions_names_and_dates_are_left_out(text):
     assert check.numbers_in_text(text) == []
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        "```\n0.1\n```",
+        "~~~\n0.1\n```\n0.2\n~~~",  # shows how to write a code block
+        "````markdown\n```\n0.1\n```\n````",
+        "```console\n$ run\n```json\n0.1\n```",
+        "  ```\n  0.1\n  ```  ",
+        "<!-- old table\n0.1\n-->",
+        "<!-- 0.1 -->",
+    ],
+)
+def test_text_after_a_code_block_or_comment_is_read(block):
+    text = f"F1 0.91\n{block}\nrecall 0.77\n"
+    assert [n for _, n in check.numbers_in_text(text)] == ["0.91", "0.77"]
+
+
+def test_three_backticks_inside_a_line_open_no_block():
+    text = "```--fast``` gives 0.91\nand 0.77 <!-- was 0.75 --> without\n"
+    assert check.numbers_in_text(text) == [(1, "0.91"), (2, "0.77")]
+
+
 def test_whole_numbers_are_optional():
     assert check.numbers_in_text("caught 44 of 60") == []
     assert check.numbers_in_text("caught 44 of 60", whole=True) == [(1, "44"), (1, "60")]
