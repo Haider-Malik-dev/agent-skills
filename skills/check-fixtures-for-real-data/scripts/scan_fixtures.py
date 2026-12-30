@@ -35,6 +35,17 @@ NATIONAL = re.compile(
     r"(?<![\w.+/:-])(?:0[37]\d{9}|\(?0[1-9]\d{1,4}\)?[ -]\d{3,8}(?:[ -]\d{3,4}){0,2})"
     r"(?![\w-]|[.:/]\d)"
 )
+# With 00 for the plus sign, or without any sign as in a wa.me link. In one piece only mobiles of
+# Pakistan and the UK, because an id can start with any digits.
+UNSIGNED = re.compile(
+    r"(?:(?<=wa\.me/)|(?<![\w.+/:-]))(?:(?:00)?(?:923|447)\d{9}"
+    r"|00[1-9]\d{0,2}[ -]\(?\d{1,4}\)?(?:[ -]\d{2,8}){1,4})(?![\w-]|[.:/]\d)"
+)
+# What a web page or Word puts between digits: no-break spaces, and hyphens that are not "-".
+TYPOGRAPHY = str.maketrans(
+    dict.fromkeys("\u00a0\u2007\u2009\u202f", " ")
+    | dict.fromkeys("\u2010\u2011\u2012\u2013\u2212", "-")
+)
 
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org", "example.jp")
 RESERVED_ENDINGS = (".example", ".test", ".invalid", ".localhost")
@@ -82,8 +93,15 @@ def reserved_phone(digits: str) -> bool:
     return UK_DRAMA.fullmatch(re.sub(r"^(?:44)?0?", "", digits)) is not None
 
 
+def plain(line: str) -> str:
+    """The line as typed on an English keyboard: digits of any alphabet, spaces and hyphens."""
+    line = line.translate(TYPOGRAPHY)
+    return "".join(str(int(c)) if c.isdecimal() else c for c in line)
+
+
 def scan_line(line: str) -> Iterator[tuple[str, str]]:
     """(kind, value) for each value that could belong to a person."""
+    line = plain(line)
     taken: list[tuple[int, int]] = []
 
     def free(match: re.Match[str]) -> bool:
@@ -116,8 +134,8 @@ def scan_line(line: str) -> Iterator[tuple[str, str]]:
             issued = area not in ("000", "666") and area < "900" and group != "00"
             if issued and serial != "0000" and match.group() not in VOID_SSNS:
                 yield "ssn", match.group()
-    for match in PHONE.finditer(line):
-        digits = re.sub(r"\D", "", match.group())
+    for match in (*PHONE.finditer(line), *UNSIGNED.finditer(line)):
+        digits = re.sub(r"\D", "", match.group()).removeprefix("00")
         if free(match) and 10 <= len(digits) <= 15 and not reserved_phone(digits):
             taken.append(match.span())
             yield "phone", match.group()

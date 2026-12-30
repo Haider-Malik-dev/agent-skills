@@ -37,6 +37,24 @@ def test_real_looking_values(kind, value):
 
 
 @pytest.mark.parametrize(
+    "written",
+    [
+        "".join(chr(0x06F0 + int(d)) for d in "0300" + "1234567"),  # Urdu digits
+        "+" + "".join(chr(0x0660 + int(d)) for d in "92300" + "1234567"),  # Arabic digits
+        "0300\u2011" + "1234567",  # the hyphen of Word that does not break
+        "+92\u00a0300\u00a0" + "1234567",
+        "0092 300 " + "1234567",
+        "0092300" + "1234567",
+        "https://wa.me/92300" + "1234567",
+        "0044 7911 " + "123456",
+        "0049 30 " + "12345678",
+    ],
+)
+def test_phone_numbers_in_other_writing(written):
+    assert [k for k, _ in scan.scan_line(f"call {written}, thanks")] == ["phone"]
+
+
+@pytest.mark.parametrize(
     "layout",
     [
         "{card} 12/27",
@@ -71,6 +89,8 @@ def test_cards_next_to_an_expiry_date(layout):
         "2026-12-24 03:57:26, 1798084156, 0.6225812345678",
         "id 1234567890123456",
         "4242 4242 4242 4242 12/27 123",
+        "call 0044 7700 900123 or 001 212 555 0123 or 447700900123",
+        "part 0012 345 678, id 001234567890, file /img/923001234567.png",
         "0306 999 0123, 0808 157 0123, 0909 879 0123 and 029 2018 0123",
         "01-12-2026 03:57:26, order 0123456789, row 00012345678, 0123 4567 8901 2345",
     ],

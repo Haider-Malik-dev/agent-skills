@@ -68,7 +68,8 @@ I ran them on my other repositories while writing them.
   the cells from the top, text cells included.
 - `check-fixtures-for-real-data` looks for emails, phone numbers, cards, IBANs and US social security
   numbers. Names and addresses need a person, or a tool such as pii-redactor. A phone number without a
-  country code has to look like one from the US, the UK or Pakistan.
+  country code has to look like one from the US, the UK or Pakistan. One that starts with its country
+  code but has no `+` or `00` is found only if it is a mobile from Pakistan or the UK.
 
 ## Tests
 
