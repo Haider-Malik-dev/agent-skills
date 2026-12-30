@@ -24,6 +24,8 @@ MODEL_CALLS = (
 CODE = {"eval", "exec", "compile", "os.system", "os.popen"}
 LOADERS = {"pickle.load", "pickle.loads", "joblib.load", "torch.load", "yaml.load", "marshal.loads"}
 SQL_METHODS = {"execute", "executemany", "executescript"}
+# SQLAlchemy: a statement put together by these keeps values apart from the SQL.
+SQL_BUILDERS = {"select", "insert", "update", "delete", "union", "union_all"}
 HTTP = {
     f"{lib}.{verb}" for lib in ("requests", "httpx") for verb in ("get", "post", "put", "request")
 }
@@ -31,6 +33,8 @@ HTTP |= {"urllib.request.urlopen", "urlopen"}
 SENDERS = {"send_message", "sendmail", "send_email"}
 FILES = {"open", "shutil.rmtree", "os.remove", "os.unlink", "shutil.move"}
 KNOWN = CODE | LOADERS | HTTP | FILES
+
+Values = dict[str, list[ast.expr | None]]
 
 
 def dotted(node: ast.AST) -> str:
@@ -85,7 +89,91 @@ def is_built(node: ast.AST | None) -> bool:
     )
 
 
-def inspect_call(node: ast.Call, imported: dict[str, str]) -> Iterator[tuple[str, str]]:
+def assigned_values(tree: ast.AST) -> Values:
+    """What each name in the file can hold. None stands for a value that is not written there."""
+    values: Values = {}
+    read = set()
+
+    def add(target: ast.expr, value: ast.expr) -> None:
+        if isinstance(target, ast.Name):
+            values.setdefault(target.id, []).append(value)
+            read.add(target)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                add(target, node.value)
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value:
+            add(node.target, node.value)
+        elif isinstance(node, ast.AugAssign):
+            add(node.target, ast.BinOp(ast.Constant(""), node.op, node.value))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            values.setdefault(node.arg, []).append(None)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node not in read:
+            values.setdefault(node.id, []).append(None)  # a loop, "with", or several at once
+    return values
+
+
+def possible(node: ast.expr, values: Values) -> Iterator[ast.expr]:
+    """The expressions behind a name, or the name itself where that cannot be told."""
+    todo, seen = [node], set()
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.IfExp):
+            todo += [node.body, node.orelse]
+        elif not isinstance(node, ast.Name) or None in values.get(node.id, [None]):
+            yield node
+        elif node.id not in seen:
+            seen.add(node.id)
+            todo += values[node.id]
+
+
+def names_called(node: ast.expr) -> set[str]:
+    """``{"select", "where"}`` for ``select(User).where(...)``."""
+    names = set()
+    while isinstance(node, (ast.Call, ast.Attribute)):
+        if isinstance(node, ast.Call):
+            node = node.func
+            names.add(dotted(node).rpartition(".")[2])
+        else:
+            node = node.value
+    return names
+
+
+def sql_source(node: ast.expr | None, values: Values) -> str | None:
+    """How outside text could get into the SQL, or None when it is written in the file."""
+    found = set()
+    for sql in possible(node, values) if node else ():
+        called = names_called(sql)
+        if called == {"text"} and sql.args:  # SQLAlchemy again
+            found.add(sql_source(sql.args[0], values))
+        elif is_built(sql):
+            found.add("built from strings")
+        elif not is_fixed(sql) and not called & SQL_BUILDERS:
+            found.add("from a variable")
+    return min(found - {None}, default=None)
+
+
+def is_built_text(content: ast.expr | None, values: Values) -> bool:
+    """True when a prompt is put together from parts, as one string or as a list of blocks."""
+    for item in possible(content, values) if content else ():
+        blocks = item.elts if isinstance(item, ast.List) else []
+        texts = [
+            value
+            for block in blocks
+            if isinstance(block, ast.Dict)
+            for key, value in zip(block.keys, block.values, strict=True)
+            if isinstance(key, ast.Constant) and key.value == "text"
+        ]
+        if any(is_built(text) for part in [item, *texts] for text in possible(part, values)):
+            return True
+    return False
+
+
+def inspect_call(
+    node: ast.Call, imported: dict[str, str], values: Values
+) -> Iterator[tuple[str, str]]:
     name = called_name(node.func, imported)
     last = name.rpartition(".")[2]
     keywords = {k.arg: k.value for k in node.keywords if k.arg}
@@ -93,7 +181,7 @@ def inspect_call(node: ast.Call, imported: dict[str, str]) -> Iterator[tuple[str
 
     if name.endswith(MODEL_CALLS):
         yield "model call", name
-        if is_built(keywords.get("system")):
+        if is_built_text(keywords.get("system"), values):
             yield "prompt", "system prompt is built from variables"
     if name in CODE and not is_fixed(first):
         yield "runs code", name
@@ -105,8 +193,8 @@ def inspect_call(node: ast.Call, imported: dict[str, str]) -> Iterator[tuple[str
             yield "runs code", f"{name} with a variable command"
     if name in LOADERS:
         yield "runs code", f"{name} can execute what it loads"
-    if last in SQL_METHODS and is_built(first):
-        yield "database", f"{name} with SQL built from strings"
+    if last in SQL_METHODS and (source := sql_source(first, values)):
+        yield "database", f"{name} with SQL {source}"
     if name in HTTP and not is_fixed(first):
         yield "network", f"{name} with a variable address"
     if last in SENDERS:
@@ -122,31 +210,30 @@ def inspect_call(node: ast.Call, imported: dict[str, str]) -> Iterator[tuple[str
         yield "files", f"{last} on a path"
 
 
-def inspect_dict(node: ast.Dict) -> Iterator[tuple[str, str]]:
+def inspect_dict(node: ast.Dict, values: Values) -> Iterator[tuple[str, str]]:
     pairs = {
         k.value: v
         for k, v in zip(node.keys, node.values, strict=True)
         if isinstance(k, ast.Constant)
     }
-    kind = pairs.get("type")
-    if isinstance(kind, ast.Constant) and kind.value == "tool_result":
+    fixed = {k: v.value for k, v in pairs.items() if isinstance(v, ast.Constant)}
+    kind, role = fixed.get("type"), fixed.get("role")
+    # Anthropic, the OpenAI Responses API and OpenAI chat completions.
+    if kind in ("tool_result", "function_call_output") or role == "tool":
         yield "tool result", "text the model reads next"
-    role = pairs.get("role")
-    if isinstance(role, ast.Constant) and role.value in ("system", "user", "developer"):
-        built = pairs.get("content")
-        if is_built(built):
-            yield "prompt", f"{role.value} message is built from variables"
+    if role in ("system", "user", "developer") and is_built_text(pairs.get("content"), values):
+        yield "prompt", f"{role} message is built from variables"
 
 
 def scan_source(source: str) -> list[tuple[int, str, str]]:
     found = []
     tree = ast.parse(source)
-    imported = imported_names(tree)
+    imported, values = imported_names(tree), assigned_values(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            found += [(node.lineno, *hit) for hit in inspect_call(node, imported)]
+            found += [(node.lineno, *hit) for hit in inspect_call(node, imported, values)]
         elif isinstance(node, ast.Dict):
-            found += [(node.lineno, *hit) for hit in inspect_dict(node)]
+            found += [(node.lineno, *hit) for hit in inspect_dict(node, values)]
     return sorted(set(found))
 
 

@@ -63,6 +63,59 @@ def test_fixed_or_harmless_calls_are_left_out(source):
     assert find.scan_source(source) == []
 
 
+SQL_NOTES = {
+    "built": "cur.execute with SQL built from strings",
+    "variable": "cur.execute with SQL from a variable",
+}
+
+
+@pytest.mark.parametrize(
+    ("source", "note"),
+    [
+        ("cur.execute(args['sql'])", "variable"),
+        ("cur.execute(call.input.get('sql'))", "variable"),
+        ("def run(sql):\n    cur.execute(sql)", "variable"),
+        ("sql = reply.text\ncur.execute(sql)", "variable"),
+        ("sql, limit = parse(reply)\ncur.execute(sql)", "variable"),
+        ("cur.execute(text(sql))", "variable"),
+        ("sql = f'SELECT * FROM {table}'\ncur.execute(sql)", "built"),
+        ("sql = 'SELECT * FROM t'\nsql += ' WHERE ' + where\ncur.execute(sql)", "built"),
+        ("base = 'SELECT ' + cols\nsql = base\ncur.execute(sql)", "built"),
+    ],
+)
+def test_sql_that_is_not_written_in_the_call(source, note):
+    assert [n for _, _, n in find.scan_source(source)] == [SQL_NOTES[note]]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "SQL = 'SELECT 1'\ncur.execute(SQL)",
+        "sql = 'SELECT 1'\nif paid:\n    sql = 'SELECT 2'\ncur.execute(sql, (x,))",
+        "cur.execute(text('SELECT 1'))",
+        "session.execute(select(User).where(User.id == x))",
+        "a = b\nb = a\ncur.fetchone()",
+    ],
+)
+def test_sql_fixed_in_the_file_is_left_out(source):
+    assert find.scan_source(source) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "hit"),
+    [
+        ("{'role': 'tool', 'tool_call_id': i, 'content': x}", "tool result"),
+        ("{'type': 'function_call_output', 'call_id': i, 'output': x}", "tool result"),
+        ("{'role': 'user', 'content': [{'type': 'text', 'text': f'Read {mail}'}]}", "prompt"),
+        ("ask = f'Read {mail}'\nm = {'role': 'user', 'content': ask}", "prompt"),
+        ("ask = f'Read {mail}'\nm = {'role': 'user', 'content': [{'text': ask}]}", "prompt"),
+        ("messages.create(system=[{'type': 'text', 'text': f'Help {name}'}])", "prompt"),
+    ],
+)
+def test_tool_results_and_prompts_in_other_shapes(source, hit):
+    assert {k for _, k, _ in find.scan_source(source)} - {"model call"} == {hit}
+
+
 def test_folder_scan(tmp_path, capsys):
     (tmp_path / "agent.py").write_text("x = 1\neval(reply)\n")
     (tmp_path / "broken.py").write_text("def (:\n")
