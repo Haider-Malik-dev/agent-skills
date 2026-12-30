@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,11 +18,23 @@ MODEL_CALLS = (
     "messages.stream",
     "messages.parse",
     "messages.tool_runner",
+    "messages.batches.create",
     "chat.completions.create",
+    "chat.completions.parse",
+    "chat.completions.stream",
     "responses.create",
+    "responses.parse",
+    "responses.stream",
     "generate_content",
+    "generate_content_stream",
 )
-CODE = {"eval", "exec", "compile", "os.system", "os.popen"}
+# client.messages.with_raw_response.create is the same call with the headers of the reply.
+WRAPPERS = re.compile(r"\.with_(?:raw|streaming)_response\b")
+CODE = {"eval", "exec", "compile", "os.system", "os.popen", "asyncio.create_subprocess_shell"}
+COMMANDS = {
+    "asyncio.create_subprocess_exec", "os.execv", "os.execve", "os.execvp", "os.execvpe",
+    "os.startfile",
+}  # fmt: skip
 LOADERS = {"pickle.load", "pickle.loads", "joblib.load", "torch.load", "yaml.load", "marshal.loads"}
 SQL_METHODS = {"execute", "executemany", "executescript"}
 # SQLAlchemy: a statement put together by these keeps values apart from the SQL.
@@ -34,8 +47,11 @@ HTTP_CLIENTS = {
     "aiohttp.ClientSession",
 }  # fmt: skip
 SENDERS = {"send_message", "sendmail", "send_email"}
-FILES = {"open", "shutil.rmtree", "os.remove", "os.unlink", "shutil.move"}
-KNOWN = CODE | LOADERS | HTTP | HTTP_CLIENTS | FILES
+FILES = {
+    "open", "os.remove", "os.unlink", "os.rename", "os.replace", "shutil.rmtree", "shutil.move",
+    "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
+}  # fmt: skip
+KNOWN = CODE | COMMANDS | LOADERS | HTTP | HTTP_CLIENTS | FILES
 
 Values = dict[str, list[ast.expr | None]]
 
@@ -221,12 +237,15 @@ def is_request(node: ast.Call, imported: dict[str, str], clients: set[str]) -> b
 def inspect_call(
     node: ast.Call, imported: dict[str, str], values: Values, clients: set[str]
 ) -> Iterator[tuple[str, str]]:
-    name = called_name(node.func, imported)
+    func = node.func
+    if isinstance(func, ast.Name):  # run = subprocess.run
+        func = next((v for v in possible(func, values) if isinstance(v, ast.Attribute)), func)
+    name = called_name(func, imported)
     last = name.rpartition(".")[2]
     keywords = {k.arg: k.value for k in node.keywords if k.arg}
     first = node.args[0] if node.args else keywords.get("url") or keywords.get("args")
 
-    if name.endswith(MODEL_CALLS):
+    if WRAPPERS.sub("", name).endswith(MODEL_CALLS):
         yield "model call", name
         if is_built_text(keywords.get("system"), values):
             yield "prompt", "system prompt is built from variables"
@@ -238,6 +257,8 @@ def inspect_call(
             yield "runs code", f"{name} with shell"
         elif not is_fixed(first):
             yield "runs code", f"{name} with a variable command"
+    if name in COMMANDS and not all(map(is_fixed, node.args)):
+        yield "runs code", f"{name} with a variable command"
     if name in LOADERS:
         yield "runs code", f"{name} can execute what it loads"
     if last in SQL_METHODS and (source := sql_source(first, values)):
@@ -250,13 +271,18 @@ def inspect_call(
             yield "network", f"{name} with a variable address"
     if last in SENDERS:
         yield "sends", name
-    if name in FILES and not is_fixed(first):
+    paths = [first] if name == "open" else [first, *node.args[1:2]]  # copy(source, target)
+    if name in FILES and not all(map(is_fixed, paths)):
         mode = node.args[1] if len(node.args) > 1 else keywords.get("mode")
         writes = name != "open" or (
             isinstance(mode, ast.Constant) and any(c in str(mode.value) for c in "wax+")
         )
         if writes:
             yield "files", f"{name} changes a variable path"
+    elif last == "open" and isinstance(func, ast.Attribute):  # path.open("w")
+        mode = getattr(first or keywords.get("mode"), "value", None)
+        if isinstance(mode, str) and re.fullmatch(r"[rbt]*[wax+][rwaxbt+]*", mode):
+            yield "files", "open on a path"
     if last in {"write_text", "write_bytes", "unlink"} and isinstance(node.func, ast.Attribute):
         yield "files", f"{last} on a path"
 

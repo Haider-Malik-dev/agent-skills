@@ -64,6 +64,48 @@ def test_fixed_or_harmless_calls_are_left_out(source):
 
 
 @pytest.mark.parametrize(
+    ("source", "hit"),
+    [
+        ("client.messages.with_raw_response.create(model=m)", "model call"),
+        ("client.beta.messages.with_streaming_response.create(model=m)", "model call"),
+        ("client.messages.batches.create(requests=batch)", "model call"),
+        ("client.responses.parse(input=text)", "model call"),
+        ("client.chat.completions.stream(messages=m)", "model call"),
+        ("ask = client.messages.create\nask(model=m)", "model call"),
+        ("asyncio.create_subprocess_shell(cmd)", "runs code"),
+        ("asyncio.create_subprocess_exec(*command)", "runs code"),
+        ("from asyncio import create_subprocess_shell as sh\nsh(cmd)", "runs code"),
+        ("run = subprocess.run\nrun(cmd)", "runs code"),
+        ("asyncio.create_subprocess_exec('git', 'clone', address)", "runs code"),
+        ("os.execvp(tool, args)", "runs code"),
+        ("os.replace(old, new)", "files"),
+        ("shutil.copy('report.txt', target)", "files"),
+        ("path.open('w')", "files"),
+        ("Path(name).open(mode='ab')", "files"),
+    ],
+)
+def test_calls_in_other_shapes(source, hit):
+    assert [kind for _, kind, _ in find.scan_source(source)] == [hit]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "asyncio.create_subprocess_shell('git status')",
+        "asyncio.create_subprocess_exec('git', 'status')",
+        "path.open()",
+        "path.open('rb')",
+        "archive.open('raw/members.txt')",
+        "webbrowser.open('https://example.com')",
+        "run = tasks.run\nrun(cmd)",
+        "batches.create(name)",
+    ],
+)
+def test_harmless_calls_in_other_shapes_are_left_out(source):
+    assert find.scan_source(source) == []
+
+
+@pytest.mark.parametrize(
     ("source", "name"),
     [
         ("http = httpx.Client()\nhttp.post(url, json=body)", "http.post"),
