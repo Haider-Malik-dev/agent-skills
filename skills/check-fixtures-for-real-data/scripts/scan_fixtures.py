@@ -18,11 +18,22 @@ MAX_BYTES = 5_000_000
 
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@((?:[\w-]+\.)+[A-Za-z]{2,})(?![\w@])")
 CARD = re.compile(r"(?<![\w.-])\d(?:[ -]?\d){12,18}(?![\w-]|\.\d)")
+# The same as it is printed on a card, for when an expiry date or other digits stand next to it.
+CARD_LAYOUT = re.compile(
+    r"(?<![\w.-])(?:\d{13,19}|\d{4}([ -])\d{4}\1\d{4}\1\d{4}|3\d{3}([ -])\d{6}\2\d{5})"
+    r"(?![\w-]|\.\d)"
+)
 IBAN = re.compile(r"(?<!\w)[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?!\w)")
 SSN = re.compile(r"(?<![\w-])(\d{3})-(\d{2})-(\d{4})(?![\w-])")
 PHONE = re.compile(
     r"(?<![\w.+-])(?:\+\d{1,3}[ .-]?(?:\(0?\d{1,4}\)|\d{1,4})(?:[ .-]?\d{2,4}){2,4}"
     r"|(?:\+?1[ .-])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4})(?![\w-]|\.\d)"
+)
+# Numbers as people write them inside their own country, such as 07... and 020 ... in the UK and
+# 03... and 042-... in Pakistan. Without a space or hyphen only mobiles, or every id would match.
+NATIONAL = re.compile(
+    r"(?<![\w.+/:-])(?:0[37]\d{9}|\(?0[1-9]\d{1,4}\)?[ -]\d{3,8}(?:[ -]\d{3,4}){0,2})"
+    r"(?![\w-]|[.:/]\d)"
 )
 
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org", "example.jp")
@@ -40,6 +51,7 @@ VOID_SSNS = {"078-05-1120", "123-45-6789"}
 # Ranges the UK regulator keeps free for film and television, without the leading 0.
 UK_DRAMA = re.compile(
     r"7700900\d{3}|1632960\d{3}|2079460\d{3}|1(?:1[3-8]|[2-6]1)4960\d{3}|1914980\d{3}"
+    r"|2920180\d{3}|3069990\d{3}|8081570\d{3}|9098790\d{3}"
 )
 # The examples printed in the IBAN registry and copied into most documentation.
 EXAMPLE_IBANS = {
@@ -91,7 +103,7 @@ def scan_line(line: str) -> Iterator[tuple[str, str]]:
             taken.append(match.span())
             if value not in EXAMPLE_IBANS:
                 yield "iban", value
-    for match in CARD.finditer(line):
+    for match in (*CARD.finditer(line), *CARD_LAYOUT.finditer(line)):
         digits = re.sub(r"\D", "", match.group())
         if free(match) and digits[0] in "23456" and len(set(digits)) > 2 and luhn(digits):
             taken.append(match.span())
@@ -107,6 +119,11 @@ def scan_line(line: str) -> Iterator[tuple[str, str]]:
     for match in PHONE.finditer(line):
         digits = re.sub(r"\D", "", match.group())
         if free(match) and 10 <= len(digits) <= 15 and not reserved_phone(digits):
+            taken.append(match.span())
+            yield "phone", match.group()
+    for match in NATIONAL.finditer(line):
+        digits = re.sub(r"\D", "", match.group())
+        if free(match) and 10 <= len(digits) <= 11 and not reserved_phone(digits):
             yield "phone", match.group()
 
 

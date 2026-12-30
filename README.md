@@ -47,7 +47,9 @@ I ran them on my other repositories while writing them.
 - `check-fixtures-for-real-data` flagged 16 values in
   [pii-redactor](https://github.com/Haider-Malik-dev/pii-redactor). All were invented, but several were
   numbers reserved for examples that the script did not know, such as the UK ranges for film and
-  television. With those added it reports 5.
+  television. With those added it reported 5. It now reads phone numbers without a country code as well
+  and reports 32 at commit `73001b8`: the 27 new ones are four invented Pakistani numbers, repeated. I
+  found no range that Pakistan reserves for examples, so those have to be judged by eye.
 - `check-reported-numbers` leaves 10 of 99 numbers in the README of
   [intent-classifier](https://github.com/Haider-Malik-dev/intent-classifier) without a source, at commit
   `89c7071` and with `--results reports/*/metrics.json`. Five are validation scores and training times
@@ -62,7 +64,8 @@ I ran them on my other repositories while writing them.
   leaves it out, and does the same with `recall>=0.95` if there are no spaces.
 - `review-agent-inputs` parses Python only and lists places to read. It does not find vulnerabilities.
 - `check-fixtures-for-real-data` looks for emails, phone numbers, cards, IBANs and US social security
-  numbers. Names and addresses need a person, or a tool such as pii-redactor.
+  numbers. Names and addresses need a person, or a tool such as pii-redactor. A phone number without a
+  country code has to look like one from the US, the UK or Pakistan.
 
 ## Tests
 

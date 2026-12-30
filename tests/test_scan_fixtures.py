@@ -22,12 +22,37 @@ CASES = [
     ("ssn", "-".join(["219", "09", "9999"])),
     ("phone", "+44 " + "7911 123456"),
     ("phone", "(212) " + "736-5000"),
+    ("phone", "07911 " + "123456"),
+    ("phone", "07911" + "123456"),
+    ("phone", "020 7123 " + "4567"),
+    ("phone", "(0161) 234 " + "5678"),
+    ("phone", "0300-" + "1234567"),  # Pakistan, a mobile and a landline
+    ("phone", "042-" + "31234567"),
 ]
 
 
 @pytest.mark.parametrize(("kind", "value"), CASES)
 def test_real_looking_values(kind, value):
     assert [k for k, _ in scan.scan_line(f"contact: {value}, thanks")] == [kind]
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "{card} 12/27",
+        "{grouped} 12/27 123",
+        "{grouped} 12 27",
+        "{dashed} 12-27",
+        "12/27 {grouped}",
+        "17 {grouped}",
+        "{card},12/27,123",
+    ],
+)
+def test_cards_next_to_an_expiry_date(layout):
+    card = CASES[1][1]
+    groups = [card[i : i + 4] for i in range(0, 16, 4)]
+    line = layout.format(card=card, grouped=" ".join(groups), dashed="-".join(groups))
+    assert list(scan.scan_line(line)) == [("card", card)]
 
 
 @pytest.mark.parametrize(
@@ -45,6 +70,9 @@ def test_real_looking_values(kind, value):
         "commit 9f86d081884c7d659a2feaa0c55ad015",
         "2026-12-24 03:57:26, 1798084156, 0.6225812345678",
         "id 1234567890123456",
+        "4242 4242 4242 4242 12/27 123",
+        "0306 999 0123, 0808 157 0123, 0909 879 0123 and 029 2018 0123",
+        "01-12-2026 03:57:26, order 0123456789, row 00012345678, 0123 4567 8901 2345",
     ],
 )
 def test_reserved_and_unrelated_values(line):
