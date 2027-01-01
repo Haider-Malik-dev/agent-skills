@@ -121,6 +121,22 @@ def test_result_formats(tmp_path):
     assert ("d.txt: line 1", 12.5) in check.numbers_in_results(tmp_path / "d.txt")
 
 
+@pytest.mark.parametrize(
+    ("text", "numbers"),
+    [
+        ("<tr><td>small</td><td>0.91</td><TD align='right'>88.5%</TD></tr>", ["0.91", "88.5%"]),
+        ("<b>0.91</b><br/>0.92 <sub>\u00b10.02</sub>", ["0.91", "0.92", "0.02"]),
+        ("F1 rose to _0.91_, then to __0.93__ (_was 0.88_).", ["0.91", "0.93", "0.88"]),
+        ('<a href="https://example.com/runs/0.5">0.91</a>, <https://example.com/0.7>', ["0.91"]),
+        ('<img src="f1.svg" width="62.5%"> <col style="width: 12.5%">', []),
+        ("numpy>=2.0, torch>2.1 and run_0.5_final", []),
+        ("recall > 0.95 and latency < 12.5 ms", ["0.95", "12.5"]),
+    ],
+)
+def test_numbers_between_tags_and_underscores(text, numbers):
+    assert [n for _, n in check.numbers_in_text(text)] == numbers
+
+
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
 def test_files_written_by_windows_powershell(tmp_path, capsys, encoding):
     readme, log = tmp_path / "README.md", tmp_path / "scores.txt"

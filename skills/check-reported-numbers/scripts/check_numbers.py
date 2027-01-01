@@ -27,9 +27,13 @@ RANGE = re.compile(r"(\d(?:\s?%|(?![eE]-)[A-Za-z\u00b5\u03bc]{1,3})?)-(?=\d*\.\d
 # ```json opens a code block, but ```0.91``` is code inside a line.
 FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")
 SKIP = [
+    # Tags come first. In <td>0.91 the rest would look like the version requirement td>0.91, and the
+    # address in <a href="https://example.com">0.91</a> would take the number along.
+    re.compile(r"</?[a-z][a-z\d]*(?:\s[^<>]*=[^<>]*)?\s*/?>", re.I),
     re.compile(r"https?://\S+"),
     re.compile(r"\]\([^)]*\)"),  # link targets
     re.compile(r"<!--.*?-->"),
+    re.compile(r"(?<!\w)_{1,3}(?=\S)|(?<=\S)_{1,3}(?!\w)"),  # _0.91_ in italics
     # Version requirements: numpy>=2.0 and ^18.2, but not F1 = 0.99 or recall >= 0.95.
     re.compile(r"(?:(?<=[\w\]])(?:[<>~!=]=|[<>])|\^)\d+(?:\.\d+)*(?!\s?%)"),
     re.compile(r"\b(?:python|version|v)\s?\d+(?:\.\d+)+", re.I),
