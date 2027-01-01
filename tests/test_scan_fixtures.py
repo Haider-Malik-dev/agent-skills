@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from conftest import load_script
 
@@ -52,6 +54,23 @@ def test_real_looking_values(kind, value):
 )
 def test_phone_numbers_in_other_writing(written):
     assert [k for k, _ in scan.scan_line(f"call {written}, thanks")] == ["phone"]
+
+
+@pytest.mark.parametrize(("kind", "value"), CASES)
+def test_values_inside_a_json_string(kind, value):
+    text = json.dumps(f"Hello,\n{value}\n\tthanks")
+    assert [k for k, _ in scan.scan_line(text)] == [kind]
+    assert [k for k, _ in scan.scan_line(json.dumps({"raw": text}))] == [kind]
+
+
+@pytest.mark.parametrize("gap", ["\u00a0", "\u2009"])
+def test_characters_that_json_writes_as_a_code(gap):
+    digits = "".join(chr(0x06F0 + int(d)) for d in "0300" + "1234567")
+    for number in (digits, f"0300{gap}" + "1234567"):
+        line = json.dumps(f"call {number}")
+        assert line.isascii()
+        assert [k for k, _ in scan.scan_line(line)] == ["phone"]
+    assert [k for k, _ in scan.scan_line(r"https:\/\/wa.me\/92300" + "1234567")] == ["phone"]
 
 
 @pytest.mark.parametrize(

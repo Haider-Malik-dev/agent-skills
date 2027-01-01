@@ -47,6 +47,10 @@ TYPOGRAPHY = str.maketrans(
     | dict.fromkeys("\u2010\u2011\u2012\u2013\u2212", "-")
 )
 
+# Inside a JSON string a line break is written \n, which glues an "n" to the number that follows.
+# Most libraries also write every letter and digit outside ASCII as a code, and some / as \/.
+ESCAPE = re.compile(r"\\+(?:u([0-9a-fA-F]{4})|[nrt]|(/))")
+
 RESERVED_DOMAINS = ("example.com", "example.net", "example.org", "example.jp")
 RESERVED_ENDINGS = (".example", ".test", ".invalid", ".localhost")
 NO_REPLY = re.compile(r"^(?:no-?reply|git)@|@users\.noreply\.github\.com$", re.I)
@@ -95,6 +99,7 @@ def reserved_phone(digits: str) -> bool:
 
 def plain(line: str) -> str:
     """The line as typed on an English keyboard: digits of any alphabet, spaces and hyphens."""
+    line = ESCAPE.sub(lambda m: chr(int(m[1], 16)) if m[1] else m[2] or " ", line)
     line = line.translate(TYPOGRAPHY)
     return "".join(str(int(c)) if c.isdecimal() else c for c in line)
 
