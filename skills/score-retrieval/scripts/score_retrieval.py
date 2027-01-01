@@ -52,6 +52,20 @@ def score_run(
     return {q: score_question(set(rel), run.get(q, []), ks) for q, rel in questions.items()}
 
 
+# By chance alone, five questions that change all go the same way once in 16 times. With six it is
+# once in 32, which is below the usual 5%.
+ENOUGH_CHANGED = 6
+
+
+def verdict(entry: dict) -> str:
+    low, high = entry["difference_95pct"]
+    if low <= 0 <= high:
+        return "no clear difference"
+    if entry["questions_changed"] < ENOUGH_CHANGED:
+        return f"only {entry['questions_changed']} changed, too few to tell"
+    return "clear difference"
+
+
 def interval(differences: list[float], rounds: int = 2000, seed: int = 0) -> tuple[float, float]:
     """95% bootstrap interval for the mean difference, resampling questions."""
     rng = random.Random(seed)
@@ -89,8 +103,10 @@ def main(argv: list[str] | None = None) -> int:
         entry = {"score": round(sum(s[name] for s in ours.values()) / len(ours), 4)}
         if theirs:
             entry["baseline"] = round(sum(s[name] for s in theirs.values()) / len(theirs), 4)
-            low, high = interval([ours[q][name] - theirs[q][name] for q in questions])
+            differences = [ours[q][name] - theirs[q][name] for q in questions]
+            low, high = interval(differences)
             entry["difference_95pct"] = [round(low, 4), round(high, 4)]
+            entry["questions_changed"] = sum(d != 0 for d in differences)
         report[name] = entry
     misses = [q for q, s in ours.items() if s["mrr@10"] == 0]
     absent = {"run": [q for q in questions if q not in run]}
@@ -111,8 +127,8 @@ def main(argv: list[str] | None = None) -> int:
         line = f"{name:<11}{entry['score']:.3f}"
         if theirs:
             low, high = entry["difference_95pct"]
-            verdict = "no clear difference" if low <= 0 <= high else "clear difference"
-            line += f"   baseline {entry['baseline']:.3f}   {low:+.3f} to {high:+.3f}   {verdict}"
+            line += f"   baseline {entry['baseline']:.3f}   {low:+.3f} to {high:+.3f}"
+            line += f"   {verdict(entry)}"
         print(line)
     if misses:
         print(f"nothing relevant in the top 10: {', '.join(misses[:20])}")

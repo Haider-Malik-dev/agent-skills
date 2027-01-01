@@ -62,8 +62,31 @@ def test_same_run_shows_no_difference(files, capsys):
         "score": 0.975,
         "baseline": 0.975,
         "difference_95pct": [0.0, 0.0],
+        "questions_changed": 0,
     }
     assert report["misses"] == ["q39"]
+
+
+@pytest.mark.parametrize(
+    ("changed", "verdict"),
+    [(1, "no clear difference"), (5, "only 5 changed, too few to tell"), (6, "clear difference")],
+)
+def test_a_few_questions_are_not_a_clear_difference(tmp_path, files, capsys, changed, verdict):
+    # With five of forty the interval leaves out 0 already.
+    old = [{"id": f"q{i}", "results": ["x" if i < changed else "a"]} for i in range(40)]
+    new = [{"id": f"q{i}", "results": ["a"]} for i in range(40)]
+    runs = write(tmp_path / "new.jsonl", new), write(tmp_path / "old.jsonl", old)
+    score.main([files["questions"], runs[0], "--baseline", runs[1], "-k", "1"])
+    hit = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("hit@1 "))
+    assert hit.endswith(f"   {verdict}")
+
+
+def test_one_question_proves_nothing(tmp_path, capsys):
+    questions = write(tmp_path / "q.jsonl", [{"id": "a", "relevant": ["p"]}])
+    new = write(tmp_path / "new.jsonl", [{"id": "a", "results": ["p"]}])
+    old = write(tmp_path / "old.jsonl", [{"id": "a", "results": ["x"]}])
+    score.main([questions, new, "--baseline", old])
+    assert "+1.000 to +1.000   only 1 changed, too few to tell" in capsys.readouterr().out
 
 
 def test_questions_missing_from_the_baseline_are_named(tmp_path, files, capsys):
