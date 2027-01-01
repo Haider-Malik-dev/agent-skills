@@ -53,6 +53,10 @@ FILES = {
     "open", "os.remove", "os.unlink", "os.rename", "os.replace", "shutil.rmtree", "shutil.move",
     "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
 }  # fmt: skip
+# @beta_tool of Anthropic and @function_tool of OpenAI. Other libraries have a plain @tool.
+TOOL_DECORATORS = {"beta_tool", "beta_async_tool", "function_tool"}
+# Tools that a provider runs itself, such as web_search_20250305.
+HOSTED_TOOL = re.compile(r"[a-z]+(?:_[a-z]+)*_20\d{6}")
 KNOWN = CODE | COMMANDS | LOADERS | HTTP | HTTP_CLIENTS | FILES
 
 # !pip install and %matplotlib, also as files = !ls. They are commands of the notebook, not Python.
@@ -312,6 +316,38 @@ def inspect_dict(node: ast.Dict, values: Values) -> Iterator[tuple[str, str]]:
         yield "prompt", f"{role} message is built from variables"
 
 
+def is_tool(decorator: ast.expr, imported: dict[str, str]) -> bool:
+    """True for ``@mcp.tool()``, ``@agent.tool`` and the decorators of the model libraries."""
+    if isinstance(decorator, ast.Call):
+        decorator = decorator.func
+    if isinstance(decorator, ast.Attribute):
+        return decorator.attr in TOOL_DECORATORS | {"tool", "tool_plain"}
+    original = imported.get(dotted(decorator), "").rpartition(".")[2]
+    return original in TOOL_DECORATORS | {"tool"}
+
+
+def described_tool(node: ast.Dict) -> str | None:
+    """The name of a tool that is described to the model in a dict, or None for another dict."""
+    pairs = {k.value: v for k, v in zip(node.keys, node.values, strict=True) if is_text(k)}
+    kind, name = (v.value if is_text(v := pairs.get(key)) else "" for key in ("type", "name"))
+    if HOSTED_TOOL.fullmatch(kind):
+        return kind
+    schema = pairs.get("parameters")
+    # OpenAI puts the name and parameters next to the type, or in a dict of their own.
+    is_schema = isinstance(schema, ast.Dict) and any(
+        is_text(k) and k.value == "properties" for k in schema.keys
+    )
+    if "name" in pairs and (
+        "input_schema" in pairs or is_schema or (schema and kind == "function")
+    ):
+        return name or "a tool with a variable name"
+    return None
+
+
+def is_text(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
 def scan_source(source: str | bytes) -> list[tuple[int, str, str]]:
     found = []
     tree = ast.parse(source)
@@ -322,6 +358,12 @@ def scan_source(source: str | bytes) -> list[tuple[int, str, str]]:
             found += [(node.lineno, *hit) for hit in inspect_call(node, imported, values, clients)]
         elif isinstance(node, ast.Dict):
             found += [(node.lineno, *hit) for hit in inspect_dict(node, values)]
+            if tool := described_tool(node):
+                found.append((node.lineno, "tool", tool))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+            is_tool(decorator, imported) for decorator in node.decorator_list
+        ):
+            found.append((node.lineno, "tool", f"{node.name}({ast.unparse(node.args)})"))
     return sorted(set(found))
 
 

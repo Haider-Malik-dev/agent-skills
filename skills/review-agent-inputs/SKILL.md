@@ -17,9 +17,11 @@ The review works out what they would get.
    python <skill folder>/scripts/find_agent_calls.py path/to/code
    ```
 
-   It covers Python files and Jupyter notebooks, and prints model calls, tool results, prompts
-   assembled from variables, and calls such as `subprocess`, `eval` or SQL built from strings. These
-   are places to read, not findings. For other languages, search for the same things by hand.
+   It covers Python files and Jupyter notebooks, and prints the tools the model is offered, model
+   calls, tool results, prompts assembled from variables, and calls such as `subprocess`, `eval` or
+   SQL built from strings. These are places to read, not findings. A tool that is registered in
+   another way, such as `add_tool(f)`, is not listed. For other languages, search for the same things
+   by hand.
 2. **For each tool, write down three things:** what outside text it can return, what private data it
    can read, and what it can change or send.
 3. **Look for a complete path.** The serious cases need outside text, access to something private,

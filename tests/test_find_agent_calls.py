@@ -195,6 +195,46 @@ def test_tool_results_and_prompts_in_other_shapes(source, hit):
     assert {k for _, k, _ in find.scan_source(source)} - {"model call"} == {hit}
 
 
+@pytest.mark.parametrize(
+    ("source", "tool"),
+    [
+        ("@mcp.tool()\ndef read(box: str, n: int = 5) -> str: ...", "read(box: str, n: int=5)"),
+        ("@mcp.tool(title='Read')\nasync def read(box): ...", "read(box)"),
+        ("@agent.tool_plain\ndef read(box): ...", "read(box)"),
+        ("from anthropic import beta_tool\n@beta_tool\ndef read(box): ...", "read(box)"),
+        ("import anthropic\n@anthropic.beta_async_tool\nasync def read(box): ...", "read(box)"),
+        ("from agents import function_tool as ft\n@ft\ndef read(box): ...", "read(box)"),
+        ("from langchain_core.tools import tool\n@tool('r')\ndef read(box): ...", "read(box)"),
+        ("t = {'name': 'read', 'description': d, 'input_schema': schema}", "read"),
+        ("t = {'name': name, 'input_schema': {}}", "a tool with a variable name"),
+        ("t = {'type': 'function', 'name': 'read', 'parameters': schema}", "read"),
+        (
+            "t = {'type': 'function', 'function': "
+            "{'name': 'read', 'parameters': {'type': 'object', 'properties': {}}}}",
+            "read",
+        ),
+        ("t = {'type': 'web_search_20250305', 'name': 'web_search'}", "web_search_20250305"),
+    ],
+)
+def test_tools_the_model_is_offered(source, tool):
+    assert [(k, n) for _, k, n in find.scan_source(source)] == [("tool", tool)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "@app.get('/')\ndef read(box): ...",
+        "@tool\ndef read(box): ...",  # written in this file, so it can be anything
+        "@cached\n@retry(3)\ndef read(box): ...",
+        "run = {'name': 'baseline', 'parameters': {'lr': 0.1}}",
+        "file = {'type': 'export_20250305.csv', 'name': 'export'}",
+        "x = {**defaults, 'name': 'read', 1: 2}",
+    ],
+)
+def test_other_functions_and_dicts_are_no_tools(source):
+    assert find.scan_source(source) == []
+
+
 def test_folder_scan(tmp_path, capsys):
     (tmp_path / "agent.py").write_text("x = 1\neval(reply)\n")
     (tmp_path / "broken.py").write_text("def (:\n")
