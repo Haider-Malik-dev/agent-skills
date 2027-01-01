@@ -121,6 +121,32 @@ def test_result_formats(tmp_path):
     assert ("d.txt: line 1", 12.5) in check.numbers_in_results(tmp_path / "d.txt")
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_files_written_by_windows_powershell(tmp_path, capsys, encoding):
+    readme, log = tmp_path / "README.md", tmp_path / "scores.txt"
+    readme.write_text("It scores 0.912.\n", encoding=encoding)
+    log.write_text("accuracy 0.9118\n", encoding=encoding)
+    assert check.main([str(readme), "--results", str(log)]) == 0
+    assert "scores.txt: line 1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "problem"),
+    [
+        ("scores.json", b"{'f1': 0.9}", "is not valid JSON: Expecting"),
+        ("scores.jsonl", b'{"f1": 0.9}\n{"f1": ', "is not valid JSON: Expecting"),
+        ("scores.txt", b"Genauigkeit f\xfcr Deutsch: 0.9", "is not UTF-8 text"),
+    ],
+)
+def test_a_file_that_cannot_be_read_is_named(tmp_path, capsys, name, data, problem):
+    (tmp_path / "README.md").write_text("It scores 0.9.\n")
+    (tmp_path / "good.json").write_text("{}")
+    (tmp_path / name).write_bytes(data)
+    results = [str(tmp_path / "good.json"), str(tmp_path / name)]
+    assert check.main([str(tmp_path / "README.md"), "--results", *results]) == 2
+    assert f"{name} {problem}" in capsys.readouterr().err
+
+
 def test_exit_codes(tmp_path, capsys):
     results = tmp_path / "r.json"
     results.write_text('{"f1": 0.8462}')

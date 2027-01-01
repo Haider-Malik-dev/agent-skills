@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import csv
 import glob
 import json
@@ -80,9 +81,26 @@ def _flatten(value: object, path: str):
         yield path, float(value)
 
 
+def read_text(path: Path) -> str:
+    """UTF-8, or the UTF-16 that Windows PowerShell writes for ``python eval.py > scores.txt``."""
+    data = path.read_bytes()
+    utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    try:
+        return data.decode("utf-16" if utf16 else "utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"{path} is not UTF-8 text") from error
+
+
 def numbers_in_results(path: Path) -> list[tuple[str, float]]:
     """(where, value) for every number in a JSON, JSON lines, CSV or plain text file."""
-    text = path.read_text(encoding="utf-8-sig")
+    text = read_text(path)
+    try:
+        return _numbers(path, text)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path} is not valid JSON: {error}") from error
+
+
+def _numbers(path: Path, text: str) -> list[tuple[str, float]]:
     if path.suffix == ".json":
         return [(f"{path.name}: {where}", v) for where, v in _flatten(json.loads(text), "")]
     if path.suffix == ".jsonl":
@@ -160,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         known = known_values(args.known)
         results = [entry for path in expand(args.results) for entry in numbers_in_results(path)]
-        text = args.document.read_text(encoding="utf-8-sig")
+        text = read_text(args.document)
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
